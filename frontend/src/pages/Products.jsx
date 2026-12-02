@@ -9,6 +9,7 @@ const PRODUCT_FIELDS = [
   { key: 'sku', label: 'Código SKU', required: true, aliases: ['sku', 'codigo', 'code', 'part number', 'pn'] },
   { key: 'name', label: 'Nombre', required: true, aliases: ['nombre', 'producto', 'name', 'titulo'] },
   { key: 'description', label: 'Descripción', aliases: ['descripcion', 'description', 'detalle'] },
+  { key: 'price_usd', label: 'Costo neto (USD)', aliases: ['usd', 'costo usd', 'precio usd', 'dolares', 'dólares'] },
   { key: 'price', label: 'Costo neto (CLP)', aliases: ['costo', 'costo neto', 'precio costo', 'precio', 'price', 'precio neto', 'valor'] },
 ];
 
@@ -19,6 +20,8 @@ export default function Products() {
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [fx, setFx] = useState(null);
+  const loadFx = useCallback(async (refresh) => { try { setFx(await api.get('/api/products/fx' + (refresh ? '?refresh=1' : ''))); } catch { /* sin dato */ } }, []);
 
   const load = useCallback(async () => {
     try {
@@ -29,6 +32,7 @@ export default function Products() {
     }
   }, [q]);
 
+  useEffect(() => { loadFx(); }, [loadFx]);
   useEffect(() => {
     const t = setTimeout(load, q ? 250 : 0);
     return () => clearTimeout(t);
@@ -42,11 +46,20 @@ export default function Products() {
         {isAdmin && (
           <>
             <button className="btn" onClick={() => setImporting(true)}>Importar CSV</button>
-            <button className="btn primary" onClick={() => setEdit({ sku: '', name: '', description: '', price: 0, active: true })}>+ Nuevo producto</button>
+            <button className="btn primary" onClick={() => setEdit({ sku: '', name: '', description: '', price: 0, currency: 'CLP', price_usd: '', active: true })}>+ Nuevo producto</button>
           </>
         )}
       </div>
       <Alert>{error}</Alert>
+      {fx && (
+        <p className="muted small">
+          Dólar observado: <strong>{fx.observed ? `$${fx.observed.toLocaleString('es-CL')}` : 'sin dato'}</strong>{fx.date && ` (${fx.date})`}
+          {' '}+ ${fx.spread} = <strong>${fx.effective.toLocaleString('es-CL')}</strong> por USD para los productos en dólares
+          {fx.manual ? ' · valor manual activo' : fx.source ? ` · ${fx.source}` : ''}.
+          {fx.error && <span style={{ color: '#b45309' }}> Última actualización falló: se usa el último valor conocido.</span>}
+          {isAdmin && <button className="btn small" style={{ marginLeft: 8 }} onClick={async () => { await loadFx(true); load(); }}>Actualizar ahora</button>}
+        </p>
+      )}
       {!isAdmin && <p className="muted small">Solo los administradores pueden modificar la maestra de productos.</p>}
       <div className="table-wrap">
         <table>
@@ -57,7 +70,7 @@ export default function Products() {
                 <td><code>{p.sku}</code></td>
                 <td>{p.name}</td>
                 <td className="muted">{p.description}</td>
-                <td className="num">{clp(p.price)}</td>
+                <td className="num">{clp(p.price)}{p.currency === 'USD' && <div className="muted small">US$ {Number(p.price_usd).toLocaleString('es-CL', { minimumFractionDigits: 2 })} <Badge color="#2563eb">USD</Badge></div>}</td>
                 <td>{p.active ? <Badge color="#16a34a">Activo</Badge> : <Badge color="#9ca3af">Inactivo</Badge>}</td>
               </tr>
             ))}
@@ -114,10 +127,15 @@ function ProductModal({ product, onClose, onSaved }) {
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
+  const [fx, setFx] = useState(null);
+  useEffect(() => { api.get('/api/products/fx').then(setFx).catch(() => {}); }, []);
+  const usd = f.currency === 'USD';
+  const preview = usd && fx?.effective > 0 && f.price_usd !== '' && f.price_usd != null ? Math.round(Number(String(f.price_usd).replace(',', '.')) * fx.effective) : null;
   const save = async () => {
     setError('');
     try {
-      const body = { sku: f.sku, name: f.name, description: f.description, price: f.price, active: f.active };
+      const body = { sku: f.sku, name: f.name, description: f.description, currency: f.currency || 'CLP', active: f.active };
+      if (usd) body.price_usd = f.price_usd; else body.price = f.price;
       if (isNew) await api.post('/api/products', body);
       else await api.patch(`/api/products/${product.id}`, body);
       onSaved();
@@ -140,8 +158,20 @@ function ProductModal({ product, onClose, onSaved }) {
       <Alert>{error}</Alert>
       <div className="grid2">
         <Field label="Código SKU"><input value={f.sku} onChange={set('sku')} /></Field>
-        <Field label="Costo neto (CLP)" hint="El precio de venta se calcula en el cotizador con el margen"><input type="number" min="0" value={f.price} onChange={set('price')} /></Field>
+        <Field label="Moneda del costo">
+          <select value={f.currency || 'CLP'} onChange={set('currency')}>
+            <option value="CLP">Pesos (CLP)</option>
+            <option value="USD">Dólares (USD)</option>
+          </select>
+        </Field>
       </div>
+      {usd ? (
+        <Field label="Costo neto (USD)" hint={fx?.effective ? `Se convierte al cotizar: dólar observado $${fx.observed.toLocaleString('es-CL')} + $${fx.spread} = $${fx.effective.toLocaleString('es-CL')}${preview !== null ? ` → ${clp(preview)} CLP` : ''}` : 'No pude obtener el dólar observado todavía'}>
+          <input type="number" min="0" step="0.01" value={f.price_usd ?? ''} onChange={set('price_usd')} />
+        </Field>
+      ) : (
+        <Field label="Costo neto (CLP)" hint="El precio de venta se calcula en el cotizador con el margen"><input type="number" min="0" value={f.price} onChange={set('price')} /></Field>
+      )}
       <Field label="Nombre"><input value={f.name} onChange={set('name')} /></Field>
       <Field label="Descripción"><textarea rows={3} value={f.description} onChange={set('description')} /></Field>
       <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} /> Activo (disponible en el cotizador)</label>

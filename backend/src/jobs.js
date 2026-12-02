@@ -2,6 +2,7 @@ import { query } from './db.js';
 import { wcConfig } from './config.js';
 import { wcEnabled } from './woo.js';
 import { runAuto } from './followup.js';
+import { ensureFreshUsd } from './fx.js';
 import { runAlerts } from './alerts.js';
 import { syncAll } from './catalog.js';
 
@@ -12,6 +13,9 @@ export function startBackgroundJobs() {
   setTimeout(() => runAuto().catch(() => {}), 60 * 1000).unref();
   // Alertas de conversaciones sin atender (revisa cada minuto mientras el servicio está despierto).
   setInterval(() => runAlerts().then((r) => r.length && console.log(`[alertas] ${r.length} enviadas`)).catch((e) => console.error('[alertas] falló:', e.message)), 60 * 1000).unref();
+  // Dólar observado: se consulta al arrancar y luego cada 30 min (solo vuelve a consultar si el valor guardado no es de hoy)
+  setTimeout(() => ensureFreshUsd().catch(() => {}), 5 * 1000).unref();
+  setInterval(() => ensureFreshUsd().catch(() => {}), 30 * 60 * 1000).unref();
   if (!wcEnabled()) {
     console.log('[catalog] WooCommerce no configurado: sin sincronización de catálogo');
     return;

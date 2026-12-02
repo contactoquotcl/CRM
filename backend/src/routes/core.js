@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query, tx, getSettings } from '../db.js';
 import { authenticate, requireAdmin, checkPassword, hashPassword, signToken, publicUser } from '../auth.js';
 import { HttpError, parseMoney } from '../util.js';
+import { ensureFreshUsd, applyUsdPrices, usdToClp } from '../fx.js';
 
 const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
 
@@ -84,7 +85,7 @@ settingsRouter.use(authenticate);
 
 settingsRouter.get('/', async (_req, res) => res.json(await getSettings()));
 
-const EDITABLE = ['company_name', 'company_rut', 'company_address', 'company_email', 'company_phone', 'company_web', 'iva_rate', 'quote_next_number', 'quote_validity_days', 'quote_terms', 'chatbot_enabled', 'spam_detection', 'bot_default_margin', 'bot_price_source', 'bot_quote_handoff_clp', 'woo_cart_plugin', 'followup_s1_subject', 'followup_s1_body', 'followup_s2_subject', 'followup_s2_body', 'followup_close_subject', 'followup_close_body', 'followup_send_on_archive', 'followup_days_s1', 'followup_days_s2', 'followup_days_close', 'followup_daily_limit', 'followup_business_hours', 'conversion_window_days', 'po_terms', 'followup_group_days', 'followup_auto_archive', 'quote_mail_enabled', 'quote_mail_subject', 'quote_mail_body', 'alert_enabled', 'alert_email', 'alert_minutes', 'bank_holder', 'bank_rut', 'bank_name', 'bank_account_type', 'bank_account_number', 'bank_email'];
+const EDITABLE = ['company_name', 'company_rut', 'company_address', 'company_email', 'company_phone', 'company_web', 'iva_rate', 'quote_next_number', 'quote_validity_days', 'quote_terms', 'chatbot_enabled', 'spam_detection', 'bot_default_margin', 'bot_price_source', 'bot_quote_handoff_clp', 'woo_cart_plugin', 'followup_s1_subject', 'followup_s1_body', 'followup_s2_subject', 'followup_s2_body', 'followup_close_subject', 'followup_close_body', 'followup_send_on_archive', 'followup_days_s1', 'followup_days_s2', 'followup_days_close', 'followup_daily_limit', 'followup_business_hours', 'conversion_window_days', 'po_terms', 'usd_spread', 'usd_manual_rate', 'followup_group_days', 'followup_auto_archive', 'quote_mail_enabled', 'quote_mail_subject', 'quote_mail_body', 'alert_enabled', 'alert_email', 'alert_minutes', 'bank_holder', 'bank_rut', 'bank_name', 'bank_account_type', 'bank_account_number', 'bank_email'];
 settingsRouter.put('/', requireAdmin, async (req, res) => {
   const body = req.body || {};
   if (body.quote_next_number !== undefined) {
@@ -97,6 +98,7 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
     if (body[k] === undefined) continue;
     await query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, String(body[k])]);
   }
+  if (body.usd_spread !== undefined || body.usd_manual_rate !== undefined) await applyUsdPrices();
   res.json(await getSettings());
 });
 
@@ -104,9 +106,13 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
 export const productsRouter = Router();
 productsRouter.use(authenticate);
 
-const PCOLS = 'id, sku, name, description, price, active, updated_at';
+const PCOLS = 'id, sku, name, description, price, currency, price_usd, active, updated_at';
+
+// Dólar observado vigente y cuánto vale hoy un producto en USD (para mostrarlo al crear/editar)
+productsRouter.get('/fx', async (req, res) => { res.json(await ensureFreshUsd({ force: req.query.refresh === '1' })); });
 
 productsRouter.get('/', async (req, res) => {
+  await ensureFreshUsd(); // los productos en USD se entregan siempre al dólar del día
   const q = str(req.query.q);
   const onlyActive = req.query.active === '1';
   const params = [];
@@ -135,24 +141,53 @@ function productInput(b, partial = false) {
     out.price = parseMoney(b.price);
     if (out.price < 0) throw new HttpError(400, 'El precio no puede ser negativo');
   }
+  if (b.currency !== undefined) {
+    out.currency = String(b.currency).toUpperCase() === 'USD' ? 'USD' : 'CLP';
+  }
+  if (b.price_usd !== undefined && b.price_usd !== null && b.price_usd !== '') {
+    const u = Number(String(b.price_usd).replace(',', '.'));
+    if (!Number.isFinite(u) || u < 0) throw new HttpError(400, 'El precio en USD no es válido');
+    out.price_usd = Math.round(u * 100) / 100;
+  }
   if (b.active !== undefined) out.active = !!b.active;
   return out;
 }
 
+/** Ajusta el precio en pesos según la moneda: USD → USD × (dólar observado + spread); CLP → price tal cual y sin precio en USD. */
+async function applyCurrency(p, cur = null) {
+  const currency = p.currency ?? cur?.currency ?? 'CLP';
+  if (currency === 'USD') {
+    const usd = p.price_usd ?? (cur?.currency === 'USD' ? Number(cur.price_usd) : undefined);
+    if (usd === undefined || usd === null || Number.isNaN(usd)) throw new HttpError(400, 'Ingresa el precio en USD');
+    const info = await ensureFreshUsd();
+    if (!(info?.effective > 0)) throw new HttpError(503, 'No pude obtener el dólar observado del Banco Central. Intenta de nuevo o define un valor manual en Admin → Empresa y cotizador.');
+    p.currency = 'USD'; p.price_usd = usd; p.price = usdToClp(usd, info.effective);
+  } else if (p.currency === 'CLP' || p.currency === undefined) {
+    if (p.currency === 'CLP') { p.price_usd = null; }
+  }
+  return p;
+}
+
 productsRouter.post('/', requireAdmin, async (req, res) => {
-  const p = productInput(req.body);
+  const p = await applyCurrency(productInput(req.body));
   const dup = await query('SELECT 1 FROM products WHERE LOWER(sku)=LOWER($1)', [p.sku]);
   if (dup.rows.length) throw new HttpError(409, `Ya existe un producto con SKU ${p.sku}`);
   const { rows } = await query(
-    `INSERT INTO products(sku,name,description,price,active) VALUES($1,$2,$3,$4,$5) RETURNING ${PCOLS}`,
-    [p.sku, p.name, p.description || '', p.price ?? 0, p.active ?? true]
+    `INSERT INTO products(sku,name,description,price,active,currency,price_usd) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${PCOLS}`,
+    [p.sku, p.name, p.description || '', p.price ?? 0, p.active ?? true, p.currency || 'CLP', p.price_usd ?? null]
   );
   res.status(201).json(rows[0]);
 });
 
 productsRouter.patch('/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
+  const cur = (await query('SELECT currency, price_usd FROM products WHERE id=$1', [id])).rows[0];
+  if (!cur) throw new HttpError(404, 'Producto no encontrado');
   const p = productInput(req.body, true);
+  // un precio en pesos enviado junto con moneda USD no manda: el precio sale del valor en USD
+  if ((p.currency ?? cur.currency) === 'USD') delete p.price; else if (p.currency === 'CLP') delete p.price_usd;
+  if (p.currency === 'USD' || (cur.currency === 'USD' && (p.price_usd !== undefined || p.currency === undefined))) await applyCurrency(p, cur);
+  else if (p.currency === 'CLP') p.price_usd = null;
   const keys = Object.keys(p);
   if (!keys.length) throw new HttpError(400, 'Nada que actualizar');
   if (p.sku) {
@@ -175,16 +210,23 @@ productsRouter.post('/import', requireAdmin, async (req, res) => {
   const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
   if (!rows.length) throw new HttpError(400, 'No hay filas para importar');
   let created = 0, updated = 0, skipped = 0;
+  const fx = await ensureFreshUsd();
   await tx(async (t) => {
     for (const r of rows) {
       const sku = str(r.sku), name = str(r.name);
       if (!sku || !name) { skipped++; continue; }
-      const ex = await t.query('SELECT id FROM products WHERE LOWER(sku)=LOWER($1)', [sku]);
+      const ex = await t.query('SELECT id, currency FROM products WHERE LOWER(sku)=LOWER($1)', [sku]);
+      const usd = r.price_usd !== undefined && String(r.price_usd).trim() !== '' ? Number(String(r.price_usd).replace(',', '.')) : null;
+      if (usd !== null && (!Number.isFinite(usd) || usd < 0)) { skipped++; continue; }
+      const price = usd !== null ? (fx?.effective > 0 ? usdToClp(usd, fx.effective) : null) : parseMoney(r.price);
+      if (usd !== null && price === null) { skipped++; continue; } // sin dólar disponible no se puede preciar
       if (ex.rows[0]) {
-        await t.query('UPDATE products SET name=$1, description=$2, price=$3, updated_at=now() WHERE id=$4', [name, str(r.description), parseMoney(r.price), ex.rows[0].id]);
+        if (usd !== null) await t.query("UPDATE products SET name=$1, description=$2, price=$3, currency='USD', price_usd=$4, updated_at=now() WHERE id=$5", [name, str(r.description), price, usd, ex.rows[0].id]);
+        else if (ex.rows[0].currency === 'USD') await t.query('UPDATE products SET name=$1, description=$2, updated_at=now() WHERE id=$3', [name, str(r.description), ex.rows[0].id]); // en USD el precio sale del valor en dólares
+        else await t.query('UPDATE products SET name=$1, description=$2, price=$3, updated_at=now() WHERE id=$4', [name, str(r.description), price, ex.rows[0].id]);
         updated++;
       } else {
-        await t.query('INSERT INTO products(sku,name,description,price) VALUES($1,$2,$3,$4)', [sku, name, str(r.description), parseMoney(r.price)]);
+        await t.query('INSERT INTO products(sku,name,description,price,currency,price_usd) VALUES($1,$2,$3,$4,$5,$6)', [sku, name, str(r.description), price, usd !== null ? 'USD' : 'CLP', usd]);
         created++;
       }
     }

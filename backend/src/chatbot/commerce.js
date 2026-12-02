@@ -3,6 +3,7 @@ import { query, getSettings } from '../db.js';
 import { botConfig, wcConfig, apiPublicUrl, chatbotTokenSecret } from '../config.js';
 import { wcEnabled, wcGetProduct, wcFindBySku } from '../woo.js';
 import { wcToRow, priceInfo } from '../catalog.js';
+import { ensureFreshUsd } from '../fx.js';
 import { createQuote } from '../quoteService.js';
 import { sendQuoteEmail } from '../followup.js';
 import { ensureConversation, getBotUserId } from '../inbox.js';
@@ -102,6 +103,7 @@ export async function generarCotizacion(args, ctx) {
 
   const items = [];
   for (const l of r.lines) {
+    await ensureFreshUsd(); // productos en USD: precio al dólar del día
     const master = (await query('SELECT id, price FROM products WHERE lower(sku)=lower($1) LIMIT 1', [l.sku])).rows[0];
     const hasCost = master && master.price > 0;
     const cost = hasCost ? master.price : Math.round(l.unit_net * (1 - m / 100)); // sin costo en la maestra: se estima con el margen por defecto

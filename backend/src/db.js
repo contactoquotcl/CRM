@@ -216,6 +216,8 @@ const DEFAULT_SETTINGS = {
   bank_email: 'contacto@quot.cl',
   quote_next_number: '1',
   po_next_number: '65',
+  usd_spread: '5',
+  usd_manual_rate: '',
   po_terms: '',
   quote_validity_days: '15',
   quote_terms:
@@ -287,6 +289,8 @@ export async function initDb() {
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS conversation_id INTEGER;
     ALTER TABLE quote_items ADD COLUMN IF NOT EXISTS margin_pct DOUBLE PRECISION NOT NULL DEFAULT 0;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'CLP';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS price_usd NUMERIC(12,2);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS can_purchase_orders BOOLEAN NOT NULL DEFAULT FALSE;
   `);
 
