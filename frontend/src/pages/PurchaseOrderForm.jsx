@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Alert, Badge, Field } from '../ui.jsx';
-import { clp, fmtDate } from '../util.js';
+import { clp, fmtDate, matchProduct } from '../util.js';
 import { SupplierModal } from './Suppliers.jsx';
 import { PO_STATUS_COLOR } from './PurchaseOrders.jsx';
 
@@ -50,7 +50,7 @@ export default function PurchaseOrderForm() {
   const masterCost = useMemo(() => Object.fromEntries(products.map((p) => [p.id, p.price])), [products]);
   const matches = useMemo(() => {
     const s = search.trim().toLowerCase();
-    return (s ? products.filter((p) => `${p.sku} ${p.name} ${p.description}`.toLowerCase().includes(s)) : products).slice(0, 8);
+    return (s ? products.filter((p) => matchProduct(p, s)) : products).slice(0, 8);
   }, [products, search]);
   const rate = Number(settings.iva_rate) || 19;
   const subtotal = items.reduce((a, i) => a + (Math.round(Number(i.qty)) || 0) * (Math.round(Number(i.cost)) || 0), 0);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Alert, Badge, Field, Modal } from '../ui.jsx';
-import { clp } from '../util.js';
+import { clp, matchProduct } from '../util.js';
 import CsvMapper from '../CsvMapper.jsx';
 
 const PRODUCT_FIELDS = [
@@ -197,6 +197,7 @@ function WebPrices() {
   const [plan, setPlan] = useState(null);
   const [auto, setAuto] = useState(false);
   const [margin, setMargin] = useState('25');
+  const [fq, setFq] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [error, setError] = useState('');
@@ -227,11 +228,12 @@ function WebPrices() {
         <label className="small">Margen web (%) <input type="number" min="0" max="90" style={{ width: 70 }} value={margin} onChange={(e) => setMargin(e.target.value)} onBlur={() => saveSettings({ web_margin: margin })} /></label>
         <label className="check"><input type="checkbox" checked={auto} onChange={(e) => saveSettings({ web_price_auto: String(e.target.checked) })} /> Publicar automáticamente cuando cambie el dólar</label>
       </div>
+      <input className="search" placeholder="Buscar por SKU, nombre o descripción…" value={fq} onChange={(e) => setFq(e.target.value)} />
       <div className="table-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
         <table>
           <thead><tr><th>SKU</th><th>Nombre</th><th className="num">Costo</th><th className="num">Precio en tienda</th><th className="num">Nuevo precio</th></tr></thead>
           <tbody>
-            {plan.items.filter((i) => i.change || i.skip).map((i) => (
+            {plan.items.filter((i) => (i.change || i.skip) && matchProduct(i, fq)).map((i) => (
               <tr key={i.sku}>
                 <td><code>{i.sku}</code></td><td>{i.name}</td><td className="num">{clp(i.cost)}</td><td className="num">{clp(i.current)}</td>
                 <td className="num">{i.skip ? <span className="muted small">{i.skip}</span> : <strong>{clp(i.target)}</strong>}</td>

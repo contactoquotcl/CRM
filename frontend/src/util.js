@@ -37,3 +37,11 @@ export function priceFromCost(cost, marginPct) {
   return Math.round((Number(cost) || 0) / (1 - m / 100));
 }
 export const parseMargin = (v) => (String(v).trim() === '' ? NaN : Number(String(v).replace(',', '.')));
+
+/** Búsqueda de productos: cada palabra debe aparecer (en cualquier orden) en SKU, nombre o descripción; sin importar tildes ni mayúsculas. */
+export const matchProduct = (p, q) => {
+  const t = norm(q).split(/\s+/).filter(Boolean);
+  if (!t.length) return true;
+  const hay = norm(`${p.sku} ${p.name} ${p.description || ''}`);
+  return t.every((w) => hay.includes(w));
+};

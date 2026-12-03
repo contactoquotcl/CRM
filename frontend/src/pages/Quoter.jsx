@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Alert, Field } from '../ui.jsx';
-import { clp, formatRut, parseMargin, priceFromCost, validRut } from '../util.js';
+import { clp, formatRut, parseMargin, priceFromCost, validRut, matchProduct } from '../util.js';
 
 const emptyClient = { rut: '', razon_social: '', email: '', contact: '', phone: '' };
 
@@ -70,7 +70,7 @@ export default function Quoter() {
 
   const matches = useMemo(() => {
     const s = search.trim().toLowerCase();
-    const list = s ? products.filter((p) => `${p.sku} ${p.name} ${p.description}`.toLowerCase().includes(s)) : products;
+    const list = s ? products.filter((p) => matchProduct(p, s)) : products;
     return list.slice(0, 8);
   }, [products, search]);
 

@@ -118,9 +118,11 @@ productsRouter.get('/', async (req, res) => {
   const onlyActive = req.query.active === '1';
   const params = [];
   const where = [];
-  if (q) {
-    params.push(`%${q.toLowerCase()}%`);
-    where.push(`(LOWER(sku) LIKE $${params.length} OR LOWER(name) LIKE $${params.length} OR LOWER(description) LIKE $${params.length})`);
+  // cada palabra debe aparecer (en cualquier orden) en SKU, nombre o descripción, sin importar tildes ni mayúsculas
+  const fold = (c) => `translate(LOWER(${c}), 'áéíóúüñ', 'aeiouun')`;
+  for (const w of q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ñ/g, 'n').split(/\s+/).filter(Boolean).slice(0, 8)) {
+    params.push(`%${w}%`);
+    where.push(`(${fold('sku')} LIKE $${params.length} OR ${fold('name')} LIKE $${params.length} OR ${fold('description')} LIKE $${params.length})`);
   }
   if (onlyActive) where.push('active');
   const { rows } = await query(`SELECT ${PCOLS} FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY name LIMIT 2000`, params);

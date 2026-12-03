@@ -93,3 +93,11 @@ test('importar CSV con precio USD', async () => {
   const a = (await query("SELECT currency, price FROM products WHERE sku='IMP-1'")).rows[0];
   assert.equal(a.currency, 'USD'); assert.equal(a.price, Math.round(3.5 * 1105));
 });
+
+test('búsqueda de productos: varias palabras en cualquier orden, sin tildes, en nombre y descripción', async () => {
+  await api('POST', '/api/products', { sku: 'S-1', name: 'Impresora Zebra térmica', description: 'Etiquetas 4 pulgadas', price: 1000 });
+  const f = async (q) => (await api('GET', `/api/products?q=${encodeURIComponent(q)}`)).data.map((p) => p.sku);
+  assert.deepEqual(await f('termica zebra'), ['S-1']);
+  assert.deepEqual(await f('ETIQUETAS pulgadas'), ['S-1']);
+  assert.deepEqual(await f('zebra inexistente'), []);
+});
