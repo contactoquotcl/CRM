@@ -218,6 +218,7 @@ const DEFAULT_SETTINGS = {
   po_next_number: '65',
   usd_spread: '5',
   web_margin: '25',
+  web_includes_iva: 'true',
   web_price_auto: 'false',
   usd_manual_rate: '',
   po_terms: '',

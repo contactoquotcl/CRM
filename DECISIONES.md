@@ -174,3 +174,4 @@ Había 179 leads en «Cotizado» pero solo 20 con cotización registrada en el s
 - Publicación automática al cambiar el dólar: `web_price_auto` (apagada por defecto).
 - Requiere llave REST de WooCommerce con permiso **Lectura/Escritura**; sin él se informa el error y se detiene.
 - **Cruce por nombre/descripción** (54b): si el SKU no existe en la tienda, se busca por nombre/descripción/SKU incrustado; exige todas las palabras con números (modelo, medidas) y ≥ 80 % del resto, sin empates; cada producto de la tienda se asigna una vez. Esas coincidencias se muestran marcadas y **solo se publican si se confirman a mano**; la publicación automática y «publicar todo» solo usan coincidencias por SKU.
+- **IVA en precios web** (54c): los precios publicados en la tienda llevan IVA, así que precio web = `(costo ÷ 0,75) × 1,19` con un solo redondeo (ajuste `web_includes_iva`, `true` por defecto; ya no depende de `WC_PRICES_INCLUDE_TAX`).

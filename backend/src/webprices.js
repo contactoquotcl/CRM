@@ -1,14 +1,13 @@
 // Precios de la tienda web (WooCommerce) = costo del CRM / (1 - margen). Margen por defecto 25 % → costo / 0.75.
-// El precio de Woo se envía neto, o con IVA si la tienda guarda precios con IVA (WC_PRICES_INCLUDE_TAX).
+// Los precios de la web llevan IVA incluido: precio = (costo / 0.75) × 1,19 (ajuste web_includes_iva, 'true' por defecto).
 import { query, getSettings } from './db.js';
-import { wcConfig } from './config.js';
 import { wcEnabled, wcSetRegularPrice } from './woo.js';
 import { norm } from './catalog.js';
 
 export const webPrice = (cost, marginPct, includesTax) => {
   const m = Math.min(Math.max(Number(marginPct) || 0, 0), 95) / 100;
-  const net = Math.round(Number(cost) / (1 - m));
-  return includesTax ? Math.round(net * 1.19) : net;
+  const net = Number(cost) / (1 - m);
+  return Math.round(includesTax ? net * 1.19 : net); // un solo redondeo: (costo / 0.75) × 1,19
 };
 
 const STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'para', 'con', 'sin', 'y', 'en', 'un', 'una', 'por', 'x']);
@@ -40,7 +39,7 @@ function nameMatch(prod, cands) {
 export async function webPricePlan() {
   const s = await getSettings();
   const margin = Number(s.web_margin) || 25;
-  const inc = wcConfig().pricesIncludeTax;
+  const inc = s.web_includes_iva !== 'false'; // los precios publicados en la web llevan IVA
   const prods = (await query("SELECT sku, name, description, price AS cost, currency FROM products WHERE active AND price > 0 ORDER BY sku")).rows;
   const cat = (await query("SELECT wc_id, sku, name, short_description, description, search_text, regular_price AS current, product_type FROM catalog_products")).rows;
   const bySku = new Map(cat.filter((c) => c.sku).map((c) => [c.sku.toLowerCase(), c]));

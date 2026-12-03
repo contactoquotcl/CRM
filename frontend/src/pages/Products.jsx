@@ -225,7 +225,7 @@ function WebPrices() {
       <Alert>{error}</Alert>
       {msg && <Alert kind={msg.failed.length ? undefined : 'ok'}>{msg.updated} precio(s) publicados{msg.failed.length ? `; ${msg.failed.length} con error: ${msg.failed[0].error}` : ''}.</Alert>}
       {!plan.enabled && <Alert>WooCommerce no está configurado en el servidor.</Alert>}
-      <p className="muted small">Precio web = costo del CRM ÷ (1 − margen){plan.includes_tax ? ', con IVA' : ', neto'}. Primero se cruza por SKU; si el SKU no existe en la tienda, se busca por nombre y descripción (modelo y medidas deben coincidir) y esas coincidencias hay que confirmarlas a mano con el casillero. Los productos con oferta mantienen su precio de oferta.</p>
+      <p className="muted small">Precio web = (costo del CRM ÷ (1 − margen)){plan.includes_tax ? ' × 1,19 (IVA incluido)' : ', neto'}. Primero se cruza por SKU; si el SKU no existe en la tienda, se busca por nombre y descripción (modelo y medidas deben coincidir) y esas coincidencias hay que confirmarlas a mano con el casillero. Los productos con oferta mantienen su precio de oferta.</p>
       <div className="row">
         <label className="small">Margen web (%) <input type="number" min="0" max="90" style={{ width: 70 }} value={margin} onChange={(e) => setMargin(e.target.value)} onBlur={() => saveSettings({ web_margin: margin })} /></label>
         <label className="check"><input type="checkbox" checked={auto} onChange={(e) => saveSettings({ web_price_auto: String(e.target.checked) })} /> Publicar automáticamente cuando cambie el dólar</label>

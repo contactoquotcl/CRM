@@ -35,17 +35,18 @@ test('webPrice = costo / 0.75 (neto) y con IVA si la tienda lo guarda así', () 
   assert.equal(webPrice(75000, 25, false), 100000);
   assert.equal(webPrice(100000, 25, false), 133333);
   assert.equal(webPrice(75000, 25, true), 119000);
+  assert.equal(webPrice(100000, 25, true), 158667); // 133.333,33 × 1,19
 });
 
 test('vista previa y publicación en WooCommerce', async () => {
   await api('POST', '/api/products', { sku: 'ZD421-203', name: 'Zebra', price: 300000 });
   const plan = (await api('GET', '/api/catalog/web-prices')).data;
   const it = plan.items.find((x) => x.sku === 'ZD421-203');
-  assert.equal(it.target, 400000); assert.equal(it.current, 389990); assert.equal(it.change, true);
+  assert.equal(it.target, 476000); assert.equal(it.current, 389990); assert.equal(it.change, true);
 
   const r = (await api('POST', '/api/catalog/web-prices/apply', { skus: ['ZD421-203'] })).data;
   assert.equal(r.updated, 1);
-  assert.equal(F.wooPuts[0].id, 101); assert.equal(F.wooPuts[0].body.regular_price, '400000');
+  assert.equal(F.wooPuts[0].id, 101); assert.equal(F.wooPuts[0].body.regular_price, '476000');
   const again = (await api('GET', '/api/catalog/web-prices')).data.items.find((x) => x.sku === 'ZD421-203');
   assert.equal(again.change, false);
 });
@@ -56,7 +57,7 @@ test('si cambia el dólar y la publicación automática está activa, sube los p
   await api('PUT', '/api/settings', { web_price_auto: 'true' });
   const n = F.wooPuts.length;
   await api('PUT', '/api/settings', { usd_manual_rate: '1100' });
-  const last = F.wooPuts.slice(n).find((x) => x.body.regular_price === String(Math.round(Math.round(100 * 1105) / 0.75)));
+  const last = F.wooPuts.slice(n).find((x) => x.body.regular_price === String(Math.round(100 * 1105 / 0.75 * 1.19)));
   assert.ok(last, 'publicó el precio del producto en USD');
 });
 
