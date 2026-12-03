@@ -198,6 +198,7 @@ function WebPrices() {
   const [auto, setAuto] = useState(false);
   const [margin, setMargin] = useState('25');
   const [fq, setFq] = useState('');
+  const [picked, setPicked] = useState({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [error, setError] = useState('');
@@ -218,12 +219,13 @@ function WebPrices() {
   };
   if (!plan) return <div className="stack"><Alert>{error}</Alert><p className="muted">Cargando…</p></div>;
   const changes = plan.items.filter((i) => i.change && !i.skip);
+  const toPublish = changes.filter((i) => i.match === 'sku' || picked[i.sku]);
   return (
     <div className="stack">
       <Alert>{error}</Alert>
       {msg && <Alert kind={msg.failed.length ? undefined : 'ok'}>{msg.updated} precio(s) publicados{msg.failed.length ? `; ${msg.failed.length} con error: ${msg.failed[0].error}` : ''}.</Alert>}
       {!plan.enabled && <Alert>WooCommerce no está configurado en el servidor.</Alert>}
-      <p className="muted small">Precio web = costo del CRM ÷ (1 − margen){plan.includes_tax ? ', con IVA' : ', neto'}. Solo se comparan productos cuyo SKU existe en la tienda. Los productos con oferta mantienen su precio de oferta.</p>
+      <p className="muted small">Precio web = costo del CRM ÷ (1 − margen){plan.includes_tax ? ', con IVA' : ', neto'}. Primero se cruza por SKU; si el SKU no existe en la tienda, se busca por nombre y descripción (modelo y medidas deben coincidir) y esas coincidencias hay que confirmarlas a mano con el casillero. Los productos con oferta mantienen su precio de oferta.</p>
       <div className="row">
         <label className="small">Margen web (%) <input type="number" min="0" max="90" style={{ width: 70 }} value={margin} onChange={(e) => setMargin(e.target.value)} onBlur={() => saveSettings({ web_margin: margin })} /></label>
         <label className="check"><input type="checkbox" checked={auto} onChange={(e) => saveSettings({ web_price_auto: String(e.target.checked) })} /> Publicar automáticamente cuando cambie el dólar</label>
@@ -231,11 +233,14 @@ function WebPrices() {
       <input className="search" placeholder="Buscar por SKU, nombre o descripción…" value={fq} onChange={(e) => setFq(e.target.value)} />
       <div className="table-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
         <table>
-          <thead><tr><th>SKU</th><th>Nombre</th><th className="num">Costo</th><th className="num">Precio en tienda</th><th className="num">Nuevo precio</th></tr></thead>
+          <thead><tr><th></th><th>SKU</th><th>Nombre / producto en la tienda</th><th className="num">Costo</th><th className="num">Precio en tienda</th><th className="num">Nuevo precio</th></tr></thead>
           <tbody>
             {plan.items.filter((i) => (i.change || i.skip) && matchProduct(i, fq)).map((i) => (
               <tr key={i.sku}>
-                <td><code>{i.sku}</code></td><td>{i.name}</td><td className="num">{clp(i.cost)}</td><td className="num">{clp(i.current)}</td>
+                <td>{i.match === 'nombre' && !i.skip && <input type="checkbox" title="Confirmo que es el mismo producto" checked={!!picked[i.sku]} onChange={(e) => setPicked({ ...picked, [i.sku]: e.target.checked })} />}</td>
+                <td><code>{i.sku}</code></td>
+                <td>{i.name}{i.match === 'nombre' && <div className="small" style={{ color: '#b45309' }}>Coincide por nombre con: {i.wc_name}{i.wc_sku ? ` (SKU ${i.wc_sku})` : ' (sin SKU)'} — revísalo y márcalo para publicar</div>}</td>
+                <td className="num">{clp(i.cost)}</td><td className="num">{clp(i.current)}</td>
                 <td className="num">{i.skip ? <span className="muted small">{i.skip}</span> : <strong>{clp(i.target)}</strong>}</td>
               </tr>
             ))}
@@ -244,8 +249,8 @@ function WebPrices() {
         {!changes.length && <div className="empty">Los precios de la tienda ya están al día.</div>}
       </div>
       <div className="row between">
-        <span className="muted small">{plan.items.length} producto(s) con SKU en la tienda · {changes.length} por actualizar</span>
-        <button className="btn primary" disabled={busy || !changes.length || !plan.enabled} onClick={() => publish(null)}>{busy ? 'Publicando…' : `Publicar ${changes.length} precio(s) en la web`}</button>
+        <span className="muted small">{plan.items.length} producto(s) encontrados en la tienda ({plan.items.filter((i) => i.match === 'nombre').length} por nombre) · {changes.length} con cambio de precio{plan.unmatched ? ` · ${plan.unmatched} sin equivalente en la tienda` : ''}</span>
+        <button className="btn primary" disabled={busy || !toPublish.length || !plan.enabled} onClick={() => publish(toPublish.map((i) => i.sku))}>{busy ? 'Publicando…' : `Publicar ${toPublish.length} precio(s) en la web`}</button>
       </div>
     </div>
   );

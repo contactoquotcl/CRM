@@ -67,3 +67,18 @@ test('sin permiso de escritura informa el error y no sigue', async () => {
   const r = (await api('POST', '/api/catalog/web-prices/apply', {})).data;
   assert.equal(r.updated, 0); assert.match(r.failed[0].error, /permiso de escritura/);
 });
+
+test('productos sin SKU en la tienda: se proponen por nombre/descripción y no se publican sin elegirlos', async () => {
+  F.wooReadOnly = false;
+  await api('POST', '/api/products', { sku: 'MI-INTERNO-1', name: 'Computador móvil Zebra TC21 Android', price: 300000 });
+  await api('POST', '/api/products', { sku: 'MI-INTERNO-2', name: 'Computador móvil Zebra TC99 Android', price: 100 }); // modelo inexistente
+  const plan = (await api('GET', '/api/catalog/web-prices')).data;
+  const m = plan.items.find((x) => x.sku === 'MI-INTERNO-1');
+  assert.ok(m && m.match === 'nombre' && m.wc_id === 112, 'propone el producto 112 por nombre');
+  assert.ok(!plan.items.find((x) => x.sku === 'MI-INTERNO-2'), 'un modelo distinto no se propone');
+  const before = F.wooPuts.length;
+  await api('POST', '/api/catalog/web-prices/apply', {});
+  assert.ok(!F.wooPuts.slice(before).some((x) => x.id === 112), 'sin selección no publica coincidencias por nombre');
+  const pick = (await api('POST', '/api/catalog/web-prices/apply', { skus: ['MI-INTERNO-1'] })).data;
+  assert.equal(pick.updated, 1);
+});

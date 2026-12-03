@@ -173,3 +173,4 @@ Había 179 leads en «Cotizado» pero solo 20 con cotización registrada en el s
 - Se cruza por SKU con el catálogo sincronizado. «Precios web» (Productos, solo admin) muestra la vista previa (costo, precio actual, nuevo) y publica con `PUT /products/{id}` (`regular_price`); los productos con oferta conservan su precio de oferta; los variables se omiten.
 - Publicación automática al cambiar el dólar: `web_price_auto` (apagada por defecto).
 - Requiere llave REST de WooCommerce con permiso **Lectura/Escritura**; sin él se informa el error y se detiene.
+- **Cruce por nombre/descripción** (54b): si el SKU no existe en la tienda, se busca por nombre/descripción/SKU incrustado; exige todas las palabras con números (modelo, medidas) y ≥ 80 % del resto, sin empates; cada producto de la tienda se asigna una vez. Esas coincidencias se muestran marcadas y **solo se publican si se confirman a mano**; la publicación automática y «publicar todo» solo usan coincidencias por SKU.
