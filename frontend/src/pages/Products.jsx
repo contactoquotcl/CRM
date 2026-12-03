@@ -20,6 +20,7 @@ export default function Products() {
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [webOpen, setWebOpen] = useState(false);
   const [fx, setFx] = useState(null);
   const loadFx = useCallback(async (refresh) => { try { setFx(await api.get('/api/products/fx' + (refresh ? '?refresh=1' : ''))); } catch { /* sin dato */ } }, []);
 
@@ -45,6 +46,7 @@ export default function Products() {
         <input className="search" placeholder="Buscar por SKU, nombre o descripción…" value={q} onChange={(e) => setQ(e.target.value)} />
         {isAdmin && (
           <>
+            <button className="btn" onClick={() => setWebOpen(true)}>Precios web</button>
             <button className="btn" onClick={() => setImporting(true)}>Importar CSV</button>
             <button className="btn primary" onClick={() => setEdit({ sku: '', name: '', description: '', price: 0, currency: 'CLP', price_usd: '', active: true })}>+ Nuevo producto</button>
           </>
@@ -80,6 +82,11 @@ export default function Products() {
       </div>
 
       {edit && <ProductModal product={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}
+      {webOpen && (
+        <Modal title="Precios de la tienda web (WooCommerce)" onClose={() => setWebOpen(false)} wide>
+          <WebPrices />
+        </Modal>
+      )}
       {importing && (
         <Modal title="Importar productos desde CSV" onClose={() => setImporting(false)} wide>
           <ImportProducts onDone={() => { setImporting(false); load(); }} />
@@ -183,5 +190,61 @@ function ProductModal({ product, onClose, onSaved }) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+function WebPrices() {
+  const [plan, setPlan] = useState(null);
+  const [auto, setAuto] = useState(false);
+  const [margin, setMargin] = useState('25');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const [p, s] = await Promise.all([api.get('/api/catalog/web-prices'), api.get('/api/settings')]);
+      setPlan(p); setAuto(s.web_price_auto === 'true'); setMargin(String(s.web_margin || '25'));
+    } catch (e) { setError(e.message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const saveSettings = async (patch) => { try { await api.put('/api/settings', patch); await load(); } catch (e) { setError(e.message); } };
+  const publish = async (skus) => {
+    setBusy(true); setError(''); setMsg(null);
+    try {
+      const r = await api.post('/api/catalog/web-prices/apply', skus ? { skus } : {});
+      setMsg(r); await load();
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  if (!plan) return <div className="stack"><Alert>{error}</Alert><p className="muted">Cargando…</p></div>;
+  const changes = plan.items.filter((i) => i.change && !i.skip);
+  return (
+    <div className="stack">
+      <Alert>{error}</Alert>
+      {msg && <Alert kind={msg.failed.length ? undefined : 'ok'}>{msg.updated} precio(s) publicados{msg.failed.length ? `; ${msg.failed.length} con error: ${msg.failed[0].error}` : ''}.</Alert>}
+      {!plan.enabled && <Alert>WooCommerce no está configurado en el servidor.</Alert>}
+      <p className="muted small">Precio web = costo del CRM ÷ (1 − margen){plan.includes_tax ? ', con IVA' : ', neto'}. Solo se comparan productos cuyo SKU existe en la tienda. Los productos con oferta mantienen su precio de oferta.</p>
+      <div className="row">
+        <label className="small">Margen web (%) <input type="number" min="0" max="90" style={{ width: 70 }} value={margin} onChange={(e) => setMargin(e.target.value)} onBlur={() => saveSettings({ web_margin: margin })} /></label>
+        <label className="check"><input type="checkbox" checked={auto} onChange={(e) => saveSettings({ web_price_auto: String(e.target.checked) })} /> Publicar automáticamente cuando cambie el dólar</label>
+      </div>
+      <div className="table-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
+        <table>
+          <thead><tr><th>SKU</th><th>Nombre</th><th className="num">Costo</th><th className="num">Precio en tienda</th><th className="num">Nuevo precio</th></tr></thead>
+          <tbody>
+            {plan.items.filter((i) => i.change || i.skip).map((i) => (
+              <tr key={i.sku}>
+                <td><code>{i.sku}</code></td><td>{i.name}</td><td className="num">{clp(i.cost)}</td><td className="num">{clp(i.current)}</td>
+                <td className="num">{i.skip ? <span className="muted small">{i.skip}</span> : <strong>{clp(i.target)}</strong>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!changes.length && <div className="empty">Los precios de la tienda ya están al día.</div>}
+      </div>
+      <div className="row between">
+        <span className="muted small">{plan.items.length} producto(s) con SKU en la tienda · {changes.length} por actualizar</span>
+        <button className="btn primary" disabled={busy || !changes.length || !plan.enabled} onClick={() => publish(null)}>{busy ? 'Publicando…' : `Publicar ${changes.length} precio(s) en la web`}</button>
+      </div>
+    </div>
   );
 }

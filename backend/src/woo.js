@@ -19,6 +19,22 @@ async function wcGet(path, params = {}) {
   return { data: await res.json(), totalPages: Number(res.headers.get('x-wp-totalpages') || 1) };
 }
 
+/** Escritura (requiere llave REST con permiso de Lectura/Escritura). */
+async function wcSend(method, path, body) {
+  const c = wcConfig();
+  if (!wcEnabled()) throw new Error('WooCommerce no está configurado (WC_BASE_URL, WC_CONSUMER_KEY, WC_CONSUMER_SECRET)');
+  const res = await fetch(`${c.baseUrl}/wp-json/wc/v3${path}`, {
+    method,
+    headers: { Authorization: 'Basic ' + Buffer.from(`${c.key}:${c.secret}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(c.timeoutMs),
+  });
+  if (res.status === 401 || res.status === 403) throw new Error('La llave de WooCommerce no tiene permiso de escritura (debe ser Lectura/Escritura)');
+  if (!res.ok) throw new Error(`WooCommerce respondió ${res.status} en ${path}`);
+  return res.json();
+}
+export const wcSetRegularPrice = (id, price) => wcSend('PUT', `/products/${Number(id)}`, { regular_price: String(Math.round(price)) });
+
 /** Recorre todo el catálogo publicado; llama onPage(productos) por cada página. */
 export async function wcListAll(onPage) {
   let page = 1;

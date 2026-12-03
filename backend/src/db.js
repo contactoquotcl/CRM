@@ -217,6 +217,8 @@ const DEFAULT_SETTINGS = {
   quote_next_number: '1',
   po_next_number: '65',
   usd_spread: '5',
+  web_margin: '25',
+  web_price_auto: 'false',
   usd_manual_rate: '',
   po_terms: '',
   quote_validity_days: '15',

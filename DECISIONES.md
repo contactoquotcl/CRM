@@ -167,3 +167,9 @@ Había 179 leads en «Cotizado» pero solo 20 con cotización registrada en el s
 - El dólar observado se lee de la página de Indicadores diarios del Banco Central (`fx.js`, formato 1.031,93); si falla, respaldo en mindicador.cl (misma serie). Se guarda `usd_rate`/`usd_rate_date` y se refresca al arrancar, cada 30 min si el valor no es de hoy, al listar productos y con «Actualizar ahora»; al cambiar el valor se reprecian todos los productos USD. Si no hay acceso, se conserva el último valor conocido (se avisa en pantalla).
 - Admin puede fijar un **valor manual** (`usd_manual_rate`, vacío = automático) y el spread desde `PUT /api/settings`.
 - Un producto en pesos se puede pasar a USD (y volver) editándolo; el precio en pesos enviado a un producto USD se ignora. Importación CSV acepta columna «Costo neto (USD)».
+
+## 54. Precios web (WooCommerce) desde el costo del CRM
+- Precio web = `costo CRM ÷ (1 − margen)`; margen `web_margin` = 25 % (→ costo ÷ 0.75), redondeado al peso. Si la tienda guarda precios con IVA (`WC_PRICES_INCLUDE_TAX=true`) se envía ×1,19.
+- Se cruza por SKU con el catálogo sincronizado. «Precios web» (Productos, solo admin) muestra la vista previa (costo, precio actual, nuevo) y publica con `PUT /products/{id}` (`regular_price`); los productos con oferta conservan su precio de oferta; los variables se omiten.
+- Publicación automática al cambiar el dólar: `web_price_auto` (apagada por defecto).
+- Requiere llave REST de WooCommerce con permiso **Lectura/Escritura**; sin él se informa el error y se detiene.

@@ -51,6 +51,14 @@ export async function startFakes({ pageSize = 5 } = {}) {
         const total = Math.max(1, Math.ceil(state.wooProducts.length / pageSize));
         return json(res, 200, state.wooProducts.slice((page - 1) * pageSize, page * pageSize).map(live), { 'x-wp-totalpages': String(total) });
       }
+      if ((m = rest.match(/^\/products\/(\d+)$/)) && req.method === 'PUT') {
+        const pr = state.wooProducts.find((x) => x.id === Number(m[1]));
+        if (!pr) return json(res, 404, {});
+        if (state.wooReadOnly) return json(res, 401, { code: 'woocommerce_rest_cannot_edit' });
+        (state.wooPuts ||= []).push({ id: pr.id, body });
+        if (body.regular_price !== undefined) { pr.regular_price = body.regular_price; pr.price = body.regular_price; }
+        return json(res, 200, pr);
+      }
       if ((m = rest.match(/^\/products\/(\d+)$/))) {
         const pr = state.wooProducts.find((x) => x.id === Number(m[1]));
         return pr ? json(res, 200, live(pr)) : json(res, 404, { code: 'woocommerce_rest_product_invalid_id' });

@@ -82,6 +82,7 @@ export async function ensureFreshUsd({ force = false } = {}) {
         const { rate, source } = await fetchObservedUsd();
         await setSetting('usd_rate', rate); await setSetting('usd_rate_date', chileDate()); await setSetting('usd_rate_source', source); await setSetting('usd_rate_error', '');
         const n = await applyUsdPrices();
+        if (n) await (await import('./webprices.js')).autoPublishWebPrices();
         if (n) console.log(`[dolar] observado ${rate} (${source}); ${n} producto(s) en USD repreciados`);
       } catch (e) {
         await setSetting('usd_rate_error', `${new Date().toISOString().slice(0, 16)} ${e.message}`.slice(0, 300));

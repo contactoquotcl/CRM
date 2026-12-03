@@ -2,6 +2,7 @@ import express, { Router } from 'express';
 import { authenticate, requireAdmin } from '../auth.js';
 import { HttpError } from '../util.js';
 import { wcSignatureProblem, wcEnabled } from '../woo.js';
+import { webPricePlan, applyWebPrices } from '../webprices.js';
 import { catalogStatus, deleteByWcId, syncAll, upsertProduct } from '../catalog.js';
 
 // Webhook público de WooCommerce (firmado). Usa cuerpo crudo para validar la firma.
@@ -36,6 +37,13 @@ wooWebhookRouter.post('/', express.raw({ type: '*/*', limit: '5mb' }), async (re
 
 export const catalogRouter = Router();
 catalogRouter.use(authenticate, requireAdmin);
+
+catalogRouter.get('/web-prices', async (_req, res) => res.json(await webPricePlan()));
+catalogRouter.post('/web-prices/apply', async (req, res) => {
+  if (!wcEnabled()) throw new HttpError(400, 'WooCommerce no está configurado en el servidor (WC_BASE_URL, WC_CONSUMER_KEY, WC_CONSUMER_SECRET)');
+  const skus = Array.isArray(req.body?.skus) ? req.body.skus : null;
+  res.json(await applyWebPrices(skus));
+});
 
 catalogRouter.get('/status', async (_req, res) => res.json(await catalogStatus()));
 

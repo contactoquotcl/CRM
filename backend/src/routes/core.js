@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query, tx, getSettings } from '../db.js';
 import { authenticate, requireAdmin, checkPassword, hashPassword, signToken, publicUser } from '../auth.js';
 import { HttpError, parseMoney } from '../util.js';
+import { autoPublishWebPrices } from '../webprices.js';
 import { ensureFreshUsd, applyUsdPrices, usdToClp } from '../fx.js';
 
 const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
@@ -85,7 +86,7 @@ settingsRouter.use(authenticate);
 
 settingsRouter.get('/', async (_req, res) => res.json(await getSettings()));
 
-const EDITABLE = ['company_name', 'company_rut', 'company_address', 'company_email', 'company_phone', 'company_web', 'iva_rate', 'quote_next_number', 'quote_validity_days', 'quote_terms', 'chatbot_enabled', 'spam_detection', 'bot_default_margin', 'bot_price_source', 'bot_quote_handoff_clp', 'woo_cart_plugin', 'followup_s1_subject', 'followup_s1_body', 'followup_s2_subject', 'followup_s2_body', 'followup_close_subject', 'followup_close_body', 'followup_send_on_archive', 'followup_days_s1', 'followup_days_s2', 'followup_days_close', 'followup_daily_limit', 'followup_business_hours', 'conversion_window_days', 'po_terms', 'usd_spread', 'usd_manual_rate', 'followup_group_days', 'followup_auto_archive', 'quote_mail_enabled', 'quote_mail_subject', 'quote_mail_body', 'alert_enabled', 'alert_email', 'alert_minutes', 'bank_holder', 'bank_rut', 'bank_name', 'bank_account_type', 'bank_account_number', 'bank_email'];
+const EDITABLE = ['company_name', 'company_rut', 'company_address', 'company_email', 'company_phone', 'company_web', 'iva_rate', 'quote_next_number', 'quote_validity_days', 'quote_terms', 'chatbot_enabled', 'spam_detection', 'bot_default_margin', 'bot_price_source', 'bot_quote_handoff_clp', 'woo_cart_plugin', 'followup_s1_subject', 'followup_s1_body', 'followup_s2_subject', 'followup_s2_body', 'followup_close_subject', 'followup_close_body', 'followup_send_on_archive', 'followup_days_s1', 'followup_days_s2', 'followup_days_close', 'followup_daily_limit', 'followup_business_hours', 'conversion_window_days', 'po_terms', 'usd_spread', 'usd_manual_rate', 'web_margin', 'web_price_auto', 'followup_group_days', 'followup_auto_archive', 'quote_mail_enabled', 'quote_mail_subject', 'quote_mail_body', 'alert_enabled', 'alert_email', 'alert_minutes', 'bank_holder', 'bank_rut', 'bank_name', 'bank_account_type', 'bank_account_number', 'bank_email'];
 settingsRouter.put('/', requireAdmin, async (req, res) => {
   const body = req.body || {};
   if (body.quote_next_number !== undefined) {
@@ -98,7 +99,7 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
     if (body[k] === undefined) continue;
     await query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, String(body[k])]);
   }
-  if (body.usd_spread !== undefined || body.usd_manual_rate !== undefined) await applyUsdPrices();
+  if (body.usd_spread !== undefined || body.usd_manual_rate !== undefined) if (await applyUsdPrices()) await autoPublishWebPrices();
   res.json(await getSettings());
 });
 
