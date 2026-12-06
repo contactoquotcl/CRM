@@ -145,7 +145,7 @@ test('chatbot: sesión firmada, tool use, precio EN VIVO y espejo en bandeja y C
   const req3 = JSON.stringify(F.llmRequests[2].messages);
   assert.match(req3, /precio_neto\\":5990/); // precio vivo, no 5490
   assert.doesNotMatch(req3, /5490/);
-  assert.equal(F.llmRequests[0].tools.length, 6);
+  assert.equal(F.llmRequests[0].tools.length, 7);
   assert.match(F.llmRequests[0].system, /Asistente Quot/);
   assert.equal((await query("SELECT COUNT(*)::int AS n FROM chat_tool_calls WHERE name IN ('buscar_productos','ver_producto')")).rows[0].n, 2);
 
