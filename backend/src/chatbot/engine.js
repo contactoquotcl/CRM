@@ -7,6 +7,7 @@ import { norm } from '../catalog.js';
 import { callLLM as callClaude, llmEnabled } from './llm.js';
 import { TOOLS, runTool, validateArgs } from './tools.js';
 import { systemPrompt } from './prompt.js';
+import { guidesForPrompt } from '../knowledge.js';
 import { detectSpam, spamEnabled } from './spam.js';
 import { handoff as doHandoffInbox, mirrorMessage, setConversationStatus, getConversation } from '../inbox.js';
 
@@ -261,8 +262,9 @@ export async function handleUserMessage(session, rawText) {
   try {
     let done = false;
     let nudged = false;
+    const guides = await guidesForPrompt().catch(() => '');
     for (let i = 0; i < cfg.maxToolIterations && !done; i++) {
-      const resp = await callClaude({ system: systemPrompt() + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
+      const resp = await callClaude({ system: systemPrompt(guides) + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
       const blocks = Array.isArray(resp.content) ? resp.content : [];
       const uses = blocks.filter((b) => b.type === 'tool_use');
       if (resp.stop_reason !== 'tool_use' || !uses.length) {

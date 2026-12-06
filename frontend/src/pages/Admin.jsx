@@ -1,3 +1,4 @@
+import BotDocs from './BotDocs.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Alert, Badge, Field, Modal } from '../ui.jsx';
@@ -14,6 +15,7 @@ export default function Admin() {
           <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')}>Empresa y cotizador</button>
           <button className={tab === 'integrations' ? 'on' : ''} onClick={() => setTab('integrations')}>Integraciones (claves)</button>
           <button className={tab === 'chatbot' ? 'on' : ''} onClick={() => setTab('chatbot')}>Chatbot y catálogo</button>
+          <button className={tab === 'botdocs' ? 'on' : ''} onClick={() => setTab('botdocs')}>Conocimiento del bot</button>
         </div>
       </div>
       {tab === 'states' && <States />}
@@ -21,6 +23,7 @@ export default function Admin() {
       {tab === 'settings' && <Settings />}
       {tab === 'integrations' && <Integrations />}
       {tab === 'chatbot' && <Chatbot />}
+      {tab === 'botdocs' && <BotDocs />}
     </div>
   );
 }

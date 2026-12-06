@@ -3,6 +3,7 @@ import { searchCatalog, priceInfo, wcToRow } from '../catalog.js';
 import { wcEnabled, wcGetProduct, wcFindBySku, wcVariations, wcOrderStatus } from '../woo.js';
 import { formatRut, validRut } from '../util.js';
 import { armarCarrito, generarCotizacion } from './commerce.js';
+import { searchKnowledge, hasFicha } from '../knowledge.js';
 
 export const TOOLS = [
   {
@@ -19,6 +20,18 @@ export const TOOLS = [
         limite: { type: 'integer', description: 'Cantidad de resultados (1 a 8, por defecto 5)' },
       },
       required: ['query'],
+    },
+  },
+  {
+    name: 'consultar_conocimiento',
+    description: 'Busca en las fichas técnicas y guías internas de Quot (especificaciones, compatibilidad, instalación, uso, garantía, procedimientos). Úsala para preguntas técnicas o de cómo proceder. Devuelve fragmentos de los documentos; responde solo con lo que digan.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        consulta: { type: 'string', description: 'Pregunta o palabras clave, ej. "compatibilidad ribbon ZD421" o "cómo cargar etiquetas"' },
+        sku: { type: 'string', description: 'SKU del producto si la pregunta es sobre uno en particular (prioriza su ficha)' },
+      },
+      required: ['consulta'],
     },
   },
   {
@@ -119,6 +132,11 @@ export function validateArgs(name, input) {
     if (Number.isNaN(pmin) || Number.isNaN(pmax) || Number.isNaN(lim)) return { ok: false, error: 'precio_min, precio_max y limite deben ser enteros' };
     return { ok: true, args: { query: q, category: str(a.categoria, 80) || undefined, in_stock_only: a.solo_con_stock === true, min_price: pmin, max_price: pmax, limit: lim ?? 5 } };
   }
+  if (name === 'consultar_conocimiento') {
+    const c = str(a.consulta, 300);
+    if (!c) return { ok: false, error: 'consulta es obligatoria' };
+    return { ok: true, args: { consulta: c, sku: str(a.sku, 80) || undefined } };
+  }
   if (name === 'ver_producto') {
     const id = optInt(a.id);
     const sku = str(a.sku, 80);
@@ -210,6 +228,15 @@ function productCard(p, variants) {
  * Devuelve siempre un objeto serializable; los errores van como { ok:false, error }.
  */
 export async function runTool(name, args, ctx) {
+  if (name === 'consultar_conocimiento') {
+    const rows = await searchKnowledge(String(args.consulta || ''), { sku: args.sku, limit: 4 });
+    return {
+      ok: true,
+      total: rows.length,
+      fragmentos: rows.map((r) => ({ documento: r.title, tipo: r.kind, sku: r.sku || undefined, texto: r.text })),
+      nota: rows.length ? 'Responde solo con lo que dicen estos fragmentos. No los uses para precios, stock ni plazos.' : 'No hay documentos sobre esto. No inventes: dilo con honestidad y ofrece derivar a un ejecutivo.',
+    };
+  }
   if (name === 'buscar_productos') {
     const rows = await searchCatalog(args);
     return {
@@ -235,7 +262,8 @@ export async function runTool(name, args, ctx) {
     if (!p || (p.status && p.status !== 'publish')) return { ok: false, error: 'Producto no encontrado o no disponible.' };
     let variants = [];
     if (p.type === 'variable') variants = await wcVariations(p.id).catch(() => []);
-    return { ok: true, ...productCard(p, variants) };
+    const ficha = await hasFicha(p.sku).catch(() => false);
+    return { ok: true, ...productCard(p, variants), ...(ficha ? { ficha_tecnica: 'Hay una ficha técnica de este producto: consúltala con consultar_conocimiento (sku) si preguntan por características.' } : {}) };
   }
   if (name === 'consultar_pedido') {
     if (!wcEnabled()) return { ok: false, error: 'No puedo consultar pedidos en este momento. Ofrece derivar a un ejecutivo.' };

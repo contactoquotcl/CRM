@@ -343,6 +343,26 @@ export async function initDb() {
       synced_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS catalog_sku_idx ON catalog_products(sku);
+    CREATE TABLE IF NOT EXISTS bot_docs (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'ficha',
+      sku TEXT,
+      content TEXT NOT NULL,
+      source_name TEXT NOT NULL DEFAULT '',
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      uploaded_by INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS bot_doc_chunks (
+      id SERIAL PRIMARY KEY,
+      doc_id INTEGER NOT NULL REFERENCES bot_docs(id) ON DELETE CASCADE,
+      idx INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      search_text TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS bot_chunks_doc_idx ON bot_doc_chunks(doc_id);
 
     CREATE TABLE IF NOT EXISTS integration_values (
       key TEXT PRIMARY KEY,
