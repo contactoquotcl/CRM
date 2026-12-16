@@ -336,3 +336,4 @@ img, svg { max-width: 100%; }
   body.menu-open { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+.alert.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }

@@ -45,6 +45,8 @@ test('parseSii: HTML del SII, ignora recibidas, DETALLE y guías', () => {
   ]));
   assert.equal(r.docs.length, 2);
   assert.equal(r.recibidas, 1);
+  assert.equal(r.compras.length, 1);
+  assert.equal(r.compras[0].rut, '999999999');
   assert.equal(r.ignoradas, 1);
   assert.equal(r.docs[0].total, 119000);
   assert.equal(r.docs[0].rut, '760864285');

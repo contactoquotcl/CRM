@@ -8,7 +8,7 @@ import Products from './pages/Products.jsx';
 import Quoter from './pages/Quoter.jsx';
 import Quotes from './pages/Quotes.jsx';
 import Followups from './pages/Followups.jsx';
-import Conversion from './pages/Conversion.jsx';
+import Dashboard from './pages/Dashboard.jsx';
 import PurchaseOrders from './pages/PurchaseOrders.jsx';
 import PurchaseOrderForm from './pages/PurchaseOrderForm.jsx';
 import Suppliers from './pages/Suppliers.jsx';
@@ -137,7 +137,7 @@ function Shell() {
           {canPO && <Item to="/ordenes-compra" icon="cart">Órdenes de compra</Item>}
           {canPO && <Item to="/proveedores" icon="truck">Proveedores</Item>}
           {isAdmin && <div className="nav-section">Administración</div>}
-          {isAdmin && <Item to="/conversion" icon="chart">Conversión</Item>}
+          {isAdmin && <Item to="/dashboard" icon="chart">Dashboard</Item>}
           {isAdmin && <Item to="/importar" icon="upload">Importar</Item>}
           {isAdmin && <Item to="/admin" icon="sliders">Admin</Item>}
         </nav>
@@ -158,7 +158,8 @@ function Shell() {
             <Route path="/ordenes-compra" element={canPO ? <PurchaseOrders /> : <Navigate to="/" />} />
             <Route path="/ordenes-compra/:id" element={canPO ? <PurchaseOrderForm /> : <Navigate to="/" />} />
             <Route path="/proveedores" element={canPO ? <Suppliers /> : <Navigate to="/" />} />
-            <Route path="/conversion" element={isAdmin ? <Conversion /> : <Navigate to="/" />} />
+            <Route path="/dashboard" element={isAdmin ? <Dashboard /> : <Navigate to="/" />} />
+            <Route path="/conversion" element={<Navigate to="/dashboard" />} />
             <Route path="/importar" element={isAdmin ? <Import /> : <Navigate to="/" />} />
             <Route path="/admin" element={isAdmin ? <Admin /> : <Navigate to="/" />} />
             <Route path="*" element={<Navigate to="/" />} />

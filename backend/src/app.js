@@ -13,6 +13,7 @@ import { conversationsRouter } from './routes/conversations.js';
 import { followupsRouter } from './routes/followups.js';
 import { conversionRouter } from './routes/conversion.js';
 import { botDocsRouter } from './routes/botdocs.js';
+import { financeRouter } from './routes/finance.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { botConfig } from './config.js';
 import path from 'node:path';
@@ -77,6 +78,7 @@ export function createApp() {
   app.use('/api/followups', followupsRouter);
   app.use('/api/conversion', conversionRouter);
   app.use('/api/bot-docs', botDocsRouter);
+  app.use('/api/finance', financeRouter);
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'No encontrado' }));
 

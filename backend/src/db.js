@@ -343,6 +343,47 @@ export async function initDb() {
       synced_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS catalog_sku_idx ON catalog_products(sku);
+    CREATE TABLE IF NOT EXISTS purchases (
+      id SERIAL PRIMARY KEY,
+      tipo INTEGER NOT NULL,
+      folio TEXT NOT NULL,
+      fecha DATE NOT NULL,
+      rut TEXT NOT NULL DEFAULT '',
+      razon TEXT NOT NULL DEFAULT '',
+      neto INTEGER NOT NULL DEFAULT 0,
+      exento INTEGER NOT NULL DEFAULT 0,
+      iva INTEGER NOT NULL DEFAULT 0,
+      total INTEGER NOT NULL DEFAULT 0,
+      category TEXT,
+      cat_source TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT '',
+      uploaded_by INTEGER,
+      uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (rut, tipo, folio)
+    );
+    CREATE INDEX IF NOT EXISTS purchases_fecha_idx ON purchases(fecha);
+    CREATE TABLE IF NOT EXISTS supplier_rules (
+      rut TEXT PRIMARY KEY,
+      razon TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS manual_entries (
+      id SERIAL PRIMARY KEY,
+      period TEXT NOT NULL,
+      concept TEXT NOT NULL,
+      grp TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      created_by INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS period_closes (
+      period TEXT PRIMARY KEY,
+      closed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      closed_by INTEGER,
+      notes TEXT NOT NULL DEFAULT '',
+      snapshot TEXT NOT NULL DEFAULT '{}'
+    );
     CREATE TABLE IF NOT EXISTS bot_docs (
       id SERIAL PRIMARY KEY,
       title TEXT NOT NULL,

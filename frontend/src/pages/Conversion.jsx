@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Alert, Badge, Modal } from '../ui.jsx';
 import { clp, fmtDate } from '../util.js';
@@ -70,7 +70,7 @@ function Breakdown({ title, rows }) {
   );
 }
 
-export default function Conversion() {
+export default function Conversion({ refreshKey = 0 }) {
   const init = PRESETS.q90();
   const [from, setFrom] = useState(init[0]);
   const [to, setTo] = useState(init[1]);
@@ -79,10 +79,7 @@ export default function Conversion() {
   const [dedupe, setDedupe] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState(null);
   const [link, setLink] = useState(null); // { invoice, quotes }
-  const fileRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -94,23 +91,9 @@ export default function Conversion() {
       setError('');
     } catch (e) { setError(e.message); }
   }, [from, to, group, channel, dedupe]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
 
   const preset = (k) => { const [a, b, g] = PRESETS[k](); setFrom(a); setTo(b); setGroup(g); };
-
-  const upload = async (list) => {
-    const files = [...list];
-    if (!files.length) return;
-    setBusy(true); setReport(null);
-    try {
-      const payload = [];
-      for (const f of files) payload.push({ name: f.name, text: await f.text() });
-      setReport(await api.post('/api/conversion/upload', { files: payload }));
-      await load();
-    } catch (e) { setError(e.message); }
-    setBusy(false);
-    if (fileRef.current) fileRef.current.value = '';
-  };
 
   const openLink = async (inv) => { try { setLink(await api.get(`/api/conversion/suggest/${inv.id}`)); } catch (e) { setError(e.message); } };
   const doLink = async (invoice_id, quote_id) => {
@@ -123,21 +106,7 @@ export default function Conversion() {
 
   return (
     <div>
-      <div className="toolbar">
-        <h2>Conversión de cotizaciones</h2>
-        <button className="btn primary" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? 'Procesando…' : 'Subir facturación del SII'}</button>
-        <input ref={fileRef} type="file" multiple accept=".xls,.html,.htm,.csv,.txt" style={{ display: 'none' }} onChange={(e) => upload(e.target.files)} />
-      </div>
       <Alert>{error}</Alert>
-
-      {report && (
-        <div className="alert ok" style={{ marginBottom: 12 }}>
-          {report.files.map((f) => (
-            <div key={f.name}>{f.ok ? `✔ ${f.name}: ${f.documents} documentos emitidos (${f.created} nuevos, ${f.updated} actualizados)${f.recibidas_ignoradas ? ` · ${f.recibidas_ignoradas} recibidos ignorados` : ''}` : `✖ ${f.name}: ${f.error}`}</div>
-          ))}
-          <div>Cotizaciones conciliadas automáticamente: {report.matched}</div>
-        </div>
-      )}
 
       <div className="toolbar">
         <button className="btn small" onClick={() => preset('month')}>Este mes</button>
@@ -152,7 +121,7 @@ export default function Conversion() {
         <label className="muted" title="Cotizaciones del mismo cliente y monto con menos de 30 días entre sí cuentan como una sola oportunidad"><input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} /> Agrupar repetidas</label>
       </div>
 
-      {data && cov.invoices === 0 && <Alert kind="info">Aún no hay facturación cargada. Descarga desde el SII (Facturación → Documentos emitidos) el archivo <b>DTE_DOWN…xls</b> del mes y súbelo aquí; también acepta el CSV del libro de ventas. Puedes volver a subir meses ya cargados sin duplicar.</Alert>}
+      {data && cov.invoices === 0 && <Alert kind="info">Aún no hay facturación cargada. Con «Subir facturas del SII» (arriba) descarga desde el SII (Facturación → Documentos emitidos) el archivo <b>DTE_DOWN…xls</b> del mes y súbelo aquí; también acepta el CSV del libro de ventas. Puedes volver a subir meses ya cargados sin duplicar.</Alert>}
       {stale && <Alert kind="info">La facturación cargada llega hasta el {fmtDate(cov.last_invoice_date)}; el % de conversión de cotizaciones posteriores está subestimado hasta que subas más facturas.</Alert>}
 
       {k && (

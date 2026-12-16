@@ -1,5 +1,6 @@
 // Conversión de cotizaciones: carga de facturación emitida (SII) y conciliación contra las cotizaciones del CRM.
 import { query, tx } from './db.js';
+import { supplierRules, autoCategory } from './finance.js';
 
 export const OUR_RUT = () => cleanRut(process.env.QUOT_RUT || '77372977-8');
 export const cleanRut = (v = '') => String(v).replace(/[^0-9kK]/g, '').toUpperCase();
@@ -47,17 +48,19 @@ const ALIAS = {
   tipo: ['tipodte', 'tipodoc', 'tipodocumento', 'tipo'],
   folio: ['folio'],
   fecha: ['fechaemision', 'fechadocto', 'fechadocumento', 'fecha'],
-  rutEmisor: ['rutemisor'],
+  rutEmisor: ['rutemisor', 'rutproveedor'],
+  razonEmisor: ['razonsocialemisor', 'razonsocialproveedor', 'proveedor', 'emisor'],
   rutReceptor: ['rutreceptor', 'rutcliente', 'rut'],
   razon: ['razonsocialreceptor', 'razonsocial', 'cliente', 'receptor'],
   neto: ['totalneto', 'montoneto', 'neto'],
   exento: ['totalexento', 'montoexento', 'exento'],
-  iva: ['totaliva', 'montoiva', 'iva'],
+  iva: ['totaliva', 'montoiva', 'iva', 'montoivarecuperable', 'ivarecuperable'],
   total: ['totalmontototal', 'montototal', 'total'],
 };
 const key = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
 
 const TIPOS = new Set([33, 34, 39, 41, 56, 61]);
+const TIPOS_COMPRA = new Set([33, 34, 46, 56, 61]); // factura, exenta, factura de compra, nota de débito, nota de crédito
 
 /** Lee un export del SII (DTE_DOWN .xls = HTML, o CSV del RCV de ventas) y devuelve los documentos emitidos por Quot. */
 export function parseSii(text) {
@@ -67,13 +70,24 @@ export function parseSii(text) {
   const head = rows[hi].map(key);
   const col = {};
   for (const [f, names] of Object.entries(ALIAS)) col[f] = head.findIndex((h) => names.includes(h));
-  const docs = []; const out = { docs, recibidas: 0, ignoradas: 0 };
+  const docs = []; const compras = []; const out = { docs, compras, recibidas: 0, ignoradas: 0 };
   const mine = OUR_RUT();
   for (const r of rows.slice(hi + 1)) {
     const tipoRaw = String(r[col.tipo] ?? '').trim();
     if (!/^\d+$/.test(tipoRaw)) continue; // filas «DETALLE» y separadores
     const tipo = Number(tipoRaw);
-    if (col.rutEmisor >= 0 && r[col.rutEmisor] && cleanRut(r[col.rutEmisor]) !== mine) { out.recibidas++; continue; }
+    if (col.rutEmisor >= 0 && r[col.rutEmisor] && cleanRut(r[col.rutEmisor]) !== mine) {
+      // documento recibido: una compra (el proveedor es el emisor)
+      out.recibidas++;
+      if (!TIPOS_COMPRA.has(tipo)) continue;
+      const f = isoDate(r[col.fecha]); const fo = String(r[col.folio] ?? '').trim().replace(/\.0$/, '');
+      if (!fo || !f) continue;
+      const n = num(r[col.neto]); const e = num(r[col.exento]); const iv = num(r[col.iva]);
+      let tt = num(r[col.total]); if (!tt) tt = n + e + iv;
+      const rz = col.razonEmisor >= 0 ? r[col.razonEmisor] : r[col.razon];
+      compras.push({ tipo, folio: fo, fecha: f, rut: cleanRut(r[col.rutEmisor]), razon: String(rz ?? '').slice(0, 200), neto: n, exento: e, iva: iv, total: tt });
+      continue;
+    }
     if (!TIPOS.has(tipo)) { out.ignoradas++; continue; }
     const fecha = isoDate(r[col.fecha]);
     const folio = String(r[col.folio] ?? '').trim().replace(/\.0$/, '');
@@ -92,7 +106,8 @@ export async function importFiles(files, userId) {
     const name = String(f.name || 'archivo').slice(0, 200);
     try {
       const p = parseSii(String(f.text || ''));
-      let created = 0, updated = 0;
+      let created = 0, updated = 0, pCreated = 0, pUpdated = 0;
+      const rules = await supplierRules();
       await tx(async (t) => {
         for (const d of p.docs) {
           const r = await t.query(
@@ -103,8 +118,18 @@ export async function importFiles(files, userId) {
             [d.tipo, d.folio, d.fecha, d.rut, d.razon, d.neto, d.exento, d.iva, d.total, name, userId]);
           if (r.rows[0].inserted) created++; else updated++;
         }
+        for (const d of p.compras) {
+          const cat = rules.get(d.rut) || autoCategory(d.razon) || null;
+          const r = await t.query(
+            `INSERT INTO purchases(tipo, folio, fecha, rut, razon, neto, exento, iva, total, category, cat_source, source, uploaded_by)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+             ON CONFLICT (rut, tipo, folio) DO UPDATE SET fecha=EXCLUDED.fecha, razon=EXCLUDED.razon, neto=EXCLUDED.neto, exento=EXCLUDED.exento, iva=EXCLUDED.iva, total=EXCLUDED.total, source=EXCLUDED.source, uploaded_by=EXCLUDED.uploaded_by, uploaded_at=now()
+             RETURNING (xmax = 0) AS inserted`,
+            [d.tipo, d.folio, d.fecha, d.rut, d.razon, d.neto, d.exento, d.iva, d.total, cat, cat ? (rules.has(d.rut) ? 'rule' : 'auto') : '', name, userId]);
+          if (r.rows[0].inserted) pCreated++; else pUpdated++;
+        }
       });
-      summary.push({ name, ok: true, documents: p.docs.length, created, updated, recibidas_ignoradas: p.recibidas, otros_ignorados: p.ignoradas });
+      summary.push({ name, ok: true, documents: p.docs.length, created, updated, compras: p.compras.length, compras_created: pCreated, compras_updated: pUpdated, recibidas_ignoradas: p.recibidas - p.compras.length, otros_ignorados: p.ignoradas });
     } catch (e) { summary.push({ name, ok: false, error: e.message }); }
   }
   const matched = await reconcile();
