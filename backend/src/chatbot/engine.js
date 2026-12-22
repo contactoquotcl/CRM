@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { query } from '../db.js';
+import { query, getSettings } from '../db.js';
 import { botConfig, chatbotTokenSecret, wcConfig, apiPublicUrl } from '../config.js';
-import { HttpError, formatRut, validRut } from '../util.js';
+import { HttpError, formatRut, validRut, waNumber } from '../util.js';
 import { norm } from '../catalog.js';
 import { callLLM as callClaude, llmEnabled } from './llm.js';
 import { TOOLS, runTool, validateArgs } from './tools.js';
@@ -11,7 +11,7 @@ import { guidesForPrompt } from '../knowledge.js';
 import { detectSpam, spamEnabled } from './spam.js';
 import { handoff as doHandoffInbox, mirrorMessage, setConversationStatus, getConversation } from '../inbox.js';
 
-export const WELCOME = '¡Hola! Soy el asistente virtual de Quot. Puedo ayudarte a encontrar productos (etiquetas, impresoras Zebra, lectores, stretch film y más), revisar precios y stock, o derivarte con un ejecutivo. ¿En qué te ayudo?';
+export const WELCOME = '¡Hola! Soy el asistente virtual de Quot. Puedo ayudarte a encontrar productos (etiquetas, impresoras Zebra, lectores, stretch film y más), resolver tus dudas por aquí, generar una cotización o, si prefieres, conversar por WhatsApp con una persona de Quot. ¿En qué te ayudo?';
 const HANDOFF_REPLY = 'Listo, derivé tu solicitud a un ejecutivo de Quot. Se pondrá en contacto contigo por correo o WhatsApp con los datos que nos dejaste. Si aún no nos diste tu correo o teléfono, escríbelos aquí para poder contactarte.';
 const CONTACT_MAIL = 'contacto@quot.cl';
 const NO_DATA_REPLY = `Sin esos datos no puedo completar la derivación a un ejecutivo, porque se contactará contigo por correo o WhatsApp. Si prefieres no dejarlos, puedes escribirnos directamente a ${CONTACT_MAIL} y te atenderemos por ahí.`;
@@ -119,7 +119,7 @@ function allowedHosts() {
 }
 
 /** Quita enlaces a dominios no autorizados (mitiga inyecciones que intentan enviar al cliente a sitios externos). */
-export function sanitizeUrls(text) {
+export function sanitizeUrls(text, { whatsapp = '' } = {}) {
   const hosts = allowedHosts();
   let apiHost = '';
   try { apiHost = apiPublicUrl() ? new URL(apiPublicUrl()).hostname : ''; } catch { /* ignorar */ }
@@ -128,6 +128,7 @@ export function sanitizeUrls(text) {
     try {
       const url = new URL(u);
       // De la API propia solo se permite el enlace al PDF de la cotización
+      if (url.hostname === 'wa.me') return whatsapp && url.pathname === `/${whatsapp}` ? u : '(enlace removido)'; // solo el WhatsApp configurado
       return hosts.has(url.hostname) || (apiHost && url.hostname === apiHost && url.pathname === '/api/chatbot/quote-pdf') ? u : '(enlace removido)';
     } catch { return '(enlace removido)'; }
   });
@@ -263,8 +264,9 @@ export async function handleUserMessage(session, rawText) {
     let done = false;
     let nudged = false;
     const guides = await guidesForPrompt().catch(() => '');
+    const whatsapp = waNumber((await getSettings()).chatbot_whatsapp);
     for (let i = 0; i < cfg.maxToolIterations && !done; i++) {
-      const resp = await callClaude({ system: systemPrompt(guides) + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
+      const resp = await callClaude({ system: systemPrompt(guides, { whatsapp }) + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
       const blocks = Array.isArray(resp.content) ? resp.content : [];
       const uses = blocks.filter((b) => b.type === 'tool_use');
       if (resp.stop_reason !== 'tool_use' || !uses.length) {
@@ -325,7 +327,7 @@ export async function handleUserMessage(session, rawText) {
   }
   if (handedOff && pending) await query("UPDATE chat_sessions SET pending_handoff='' WHERE id=$1", [session.id]);
   if (!reply) reply = handedOff ? HANDOFF_REPLY : ERROR_REPLY;
-  reply = sanitizeUrls(reply).slice(0, 1800);
+  reply = sanitizeUrls(reply, { whatsapp: waNumber((await getSettings()).chatbot_whatsapp) }).slice(0, 1800);
 
   // Regla dura: ningún monto en la respuesta que no provenga de una herramienta (o del propio cliente).
   if (amountsIn(reply).some((a) => !allowedAmounts.has(a))) {

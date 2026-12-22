@@ -96,3 +96,10 @@ export class HttpError extends Error {
     this.status = status;
   }
 }
+
+/** Número de WhatsApp en formato wa.me (solo dígitos, con código de país). Celular chileno de 9 dígitos → 56 + número. */
+export function waNumber(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (/^9\d{8}$/.test(d)) d = `56${d}`;
+  return d.length >= 8 && d.length <= 15 ? d : '';
+}

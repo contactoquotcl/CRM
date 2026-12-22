@@ -267,7 +267,7 @@ function Chatbot() {
   const [status, setStatus] = useState(null);
   const [enabled, setEnabled] = useState(true);
   const [spam, setSpam] = useState(true);
-  const [bq, setBq] = useState({ bot_default_margin: '25', bot_price_source: 'woocommerce', bot_quote_handoff_clp: '5000000', woo_cart_plugin: '0' });
+  const [bq, setBq] = useState({ bot_default_margin: '25', bot_price_source: 'woocommerce', bot_quote_handoff_clp: '5000000', woo_cart_plugin: '0', chatbot_whatsapp: '' });
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const load = useCallback(async () => {
@@ -311,6 +311,9 @@ function Chatbot() {
       <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} /> Chatbot activo en el sitio (si lo apagas, el widget deja de crear conversaciones nuevas)</label>
       <label className="check"><input type="checkbox" checked={spam} onChange={(e) => toggleSpam(e.target.checked)} /> Detectar spam y derivarlo a un ejecutivo (enlaces masivos, textos de casino/cripto, mensajes repetidos, texto sin sentido, ráfagas). Queda con la etiqueta «posible_spam», sin asignar y sin crear lead.</label>
       <h3>Cotizaciones y carritos del bot</h3>
+      <Field label="WhatsApp de atención" hint="Número al que el bot invita a escribir si el cliente prefiere hablar con una persona (junto con resolver dudas por el chat o generar una cotización). Ej.: +56 9 1234 5678. Vacío = el bot ofrece que un ejecutivo lo contacte.">
+        <input value={bq.chatbot_whatsapp} onChange={(e) => setBq({ ...bq, chatbot_whatsapp: e.target.value })} placeholder="+56 9 1234 5678" inputMode="tel" />
+      </Field>
       <div className="grid2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
         <Field label="Precio de las cotizaciones del bot" hint="«Precio de la tienda»: usa el precio en vivo de WooCommerce (lo mismo que el bot le dijo al cliente). «Costo + margen»: costo de la maestra de productos / (1 − margen) cuando el SKU existe en la maestra.">
           <select value={bq.bot_price_source} onChange={(e) => setBq({ ...bq, bot_price_source: e.target.value })}>

@@ -182,6 +182,7 @@ const DEFAULT_SETTINGS = {
   company_web: 'www.quot.cl',
   iva_rate: '19',
   chatbot_enabled: '1',
+  chatbot_whatsapp: '',
   spam_detection: '1',
   bot_default_margin: '25',
   bot_price_source: 'woocommerce',

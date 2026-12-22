@@ -4,11 +4,13 @@ import { wcEnabled, wcGetProduct, wcFindBySku, wcVariations, wcOrderStatus } fro
 import { formatRut, validRut } from '../util.js';
 import { armarCarrito, generarCotizacion } from './commerce.js';
 import { searchKnowledge, hasFicha } from '../knowledge.js';
+import { wcConfig } from '../config.js';
+import { searchCrmProducts, getCrmBySku, botMargin, crmPrice } from './crmcatalog.js';
 
 export const TOOLS = [
   {
     name: 'buscar_productos',
-    description: 'Busca productos en el catálogo de Quot por texto libre (nombre, tipo, marca, medida, SKU). No devuelve precios ni stock: para eso usa ver_producto.',
+    description: 'Busca productos en el catálogo de Quot (tienda online y catálogo interno del CRM) por texto libre (nombre, tipo, marca, medida, SKU). No devuelve precios ni stock: para eso usa ver_producto.',
     input_schema: {
       type: 'object',
       properties: {
@@ -197,6 +199,26 @@ export function validateArgs(name, input) {
 const disponibilidad = (s) => (s === 'instock' ? 'en stock' : s === 'onbackorder' ? 'disponible por pedido' : 'sin stock');
 const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 
+/** Ficha de un producto que existe solo en el catálogo maestro del CRM (sin tienda online): precio con el margen del bot, solo cotización. */
+async function crmCard(sku) {
+  const p = await getCrmBySku(sku);
+  if (!p) return null;
+  const pr = crmPrice(p.price, await botMargin());
+  const ficha = await hasFicha(p.sku).catch(() => false);
+  return {
+    ok: true,
+    sku: p.sku,
+    nombre: p.name,
+    descripcion: short(p.description, 600),
+    origen: 'catalogo_crm',
+    disponibilidad: 'Sin stock publicado: lo confirma un ejecutivo al cotizar',
+    moneda: 'CLP',
+    ...(pr ? { ...pr, nota_precio: 'Valores unitarios; el IVA es 19%' } : { precio: 'No disponible: consultar con un ejecutivo' }),
+    instruccion: 'Este producto no se vende en la tienda online: no armes carrito ni des link de compra. Ofrece generar una cotización (generar_cotizacion) y no prometas stock ni plazos de entrega.',
+    ...(ficha ? { ficha_tecnica: 'Hay una ficha técnica de este producto: consúltala con consultar_conocimiento (sku) si preguntan por características.' } : {}),
+  };
+}
+
 function productCard(p, variants) {
   const row = wcToRow(p);
   const pr = row.price > 0 ? priceInfo(row.price) : null;
@@ -238,15 +260,51 @@ export async function runTool(name, args, ctx) {
     };
   }
   if (name === 'buscar_productos') {
-    const rows = await searchCatalog(args);
+    const lim = Math.min(Math.max(Number(args.limite) || 5, 1), 8);
+    let rows = await searchCatalog(args);
+    // Catálogo maestro del CRM: lo que ya está en la tienda se muestra como producto de tienda; lo que existe solo en el CRM, aparte
+    let crmOnly = [];
+    if (args.query && !args.categoria && !args.solo_con_stock) {
+      let crm = await searchCrmProducts(args.query, 12);
+      const m = await botMargin();
+      const inc = wcConfig().pricesIncludeTax;
+      crm = crm.filter((p) => {
+        const pr = crmPrice(p.price, m);
+        const v = pr ? (inc ? pr.precio_con_iva : pr.precio_neto) : 0;
+        if (args.precio_min != null && !(v >= args.precio_min)) return false;
+        if (args.precio_max != null && !(v > 0 && v <= args.precio_max)) return false;
+        return true;
+      });
+      if (crm.length) {
+        const known = (await query('SELECT * FROM catalog_products WHERE lower(sku) = ANY($1)', [crm.map((p) => String(p.sku).toLowerCase())])).rows;
+        const knownSkus = new Set(known.map((k) => String(k.sku).toLowerCase()));
+        const have = new Set(rows.map((r) => r.wc_id));
+        for (const k of known) if (!have.has(k.wc_id)) rows.push(k);
+        crmOnly = crm.filter((p) => !knownSkus.has(String(p.sku).toLowerCase()));
+      }
+    }
+    // Hace espacio a los del CRM (hasta 3) sin dejar fuera lo de la tienda
+    const keepCrm = Math.min(crmOnly.length, Math.max(3, lim - rows.length));
+    rows = rows.slice(0, Math.max(lim - keepCrm, 0));
+    crmOnly = crmOnly.slice(0, lim - rows.length);
+    const resultados = [
+      ...rows.map((r) => ({ id: r.wc_id, sku: r.sku, nombre: r.name, categorias: r.categories, resumen: short(r.short_description, 200), link: r.permalink })),
+      ...crmOnly.map((p) => ({ sku: p.sku, nombre: p.name, resumen: short(p.description, 200), origen: 'catalogo_crm' })),
+    ];
     return {
       ok: true,
-      total: rows.length,
-      resultados: rows.map((r) => ({ id: r.wc_id, sku: r.sku, nombre: r.name, categorias: r.categories, resumen: short(r.short_description, 200), link: r.permalink })),
-      nota: rows.length ? 'Para precio y stock llama a ver_producto.' : 'Sin resultados. Prueba otros términos o deriva a un ejecutivo.',
+      total: resultados.length,
+      resultados,
+      nota: resultados.length
+        ? `Para precio y stock llama a ver_producto.${crmOnly.length ? " Los de origen 'catalogo_crm' no están en la tienda online: se ofrecen solo por cotización (generar_cotizacion), no con armar_carrito." : ''}`
+        : 'Sin resultados. Prueba otros términos o deriva a un ejecutivo.',
     };
   }
   if (name === 'ver_producto') {
+    if (!args.id && args.sku) {
+      const inStore = (await query('SELECT 1 FROM catalog_products WHERE lower(sku)=lower($1) LIMIT 1', [args.sku])).rows.length > 0;
+      if (!inStore) { const c = await crmCard(args.sku); if (c) return c; }
+    }
     if (!wcEnabled()) return { ok: false, error: 'No puedo consultar precio y stock en vivo en este momento. No des precios; ofrece derivar a un ejecutivo.' };
     let wcId = args.id;
     if (!wcId && args.sku) {
@@ -259,6 +317,7 @@ export async function runTool(name, args, ctx) {
     } catch (e) {
       return { ok: false, error: 'La tienda no respondió. No des precios; ofrece derivar a un ejecutivo.' , detalle: e.message.slice(0, 120) };
     }
+    if (!p && args.sku) { const c = await crmCard(args.sku); if (c) return c; }
     if (!p || (p.status && p.status !== 'publish')) return { ok: false, error: 'Producto no encontrado o no disponible.' };
     let variants = [];
     if (p.type === 'variable') variants = await wcVariations(p.id).catch(() => []);

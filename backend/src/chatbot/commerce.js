@@ -8,13 +8,13 @@ import { createQuote } from '../quoteService.js';
 import { sendQuoteEmail } from '../followup.js';
 import { ensureConversation, getBotUserId } from '../inbox.js';
 import { clp, priceFromCost } from '../util.js';
+import { getCrmBySku, botMargin, crmPrice } from './crmcatalog.js';
 
 const fail = (error) => ({ ok: false, error });
 
 /** Consulta EN VIVO cada ítem pedido y valida stock y límites. Devuelve { lines } o { error }. */
 export async function resolveLines(items) {
   const cfg = botConfig();
-  if (!wcEnabled()) return fail('No puedo consultar la tienda en este momento. No des precios; ofrece derivar a un ejecutivo.');
   if (!items.length) return fail('Indica al menos un producto');
   if (items.length > cfg.maxCartLines) return fail(`Máximo ${cfg.maxCartLines} productos distintos por carrito; deriva a un ejecutivo para pedidos más grandes`);
   const seen = new Set();
@@ -24,6 +24,18 @@ export async function resolveLines(items) {
     if (seen.has(key)) return fail(`El producto ${it.sku || it.id} está repetido; indícalo una sola vez con la cantidad total`);
     seen.add(key);
     if (!Number.isInteger(it.cantidad) || it.cantidad < 1 || it.cantidad > cfg.maxLineQty) return fail(`Cantidad inválida para ${it.sku || it.id} (entre 1 y ${cfg.maxLineQty}); para volúmenes mayores deriva a un ejecutivo`);
+    // Producto que existe solo en el catálogo del CRM: se cotiza con el margen del bot (no hay carrito online)
+    if (!it.id && it.sku) {
+      const inStore = (await query('SELECT 1 FROM catalog_products WHERE lower(sku)=lower($1) LIMIT 1', [it.sku])).rows.length > 0;
+      const crm = inStore ? null : await getCrmBySku(it.sku);
+      if (crm) {
+        const pr = crmPrice(crm.price, await botMargin());
+        if (!pr) return fail(`${crm.name} no tiene precio definido: deriva a un ejecutivo`);
+        lines.push({ wc_id: null, crm: true, sku: crm.sku, nombre: crm.name, cantidad: it.cantidad, unit_net: pr.precio_neto, unit_gross: pr.precio_con_iva, link: undefined });
+        continue;
+      }
+    }
+    if (!wcEnabled()) return fail('No puedo consultar la tienda en este momento. No des precios; ofrece derivar a un ejecutivo.');
     let p = null;
     try {
       let wcId = it.id;
@@ -62,6 +74,8 @@ export async function checkoutLinks(lines) {
 export async function armarCarrito(args, ctx) {
   const r = await resolveLines(args.items);
   if (!r.ok) return r;
+  const soloCot = r.lines.filter((l) => l.crm);
+  if (soloCot.length) return fail(`${soloCot.map((l) => l.nombre).join(', ')} no se vende${soloCot.length > 1 ? 'n' : ''} en la tienda online: solo se puede cotizar. Ofrece generar_cotizacion (con todos los productos) o derivar a un ejecutivo.`);
   const conv = await ensureConversation(ctx.session);
   await query("UPDATE carts SET status='replaced' WHERE session_id=$1 AND status='active'", [ctx.session.id]);
   const saved = await query('INSERT INTO carts(session_id, conversation_id, items, subtotal) VALUES($1,$2,$3,$4) RETURNING id', [ctx.session.id, conv?.id ?? null, JSON.stringify(r.lines), r.subtotal]);
@@ -108,7 +122,7 @@ export async function generarCotizacion(args, ctx) {
     const hasCost = master && master.price > 0;
     const cost = hasCost ? master.price : Math.round(l.unit_net * (1 - m / 100)); // sin costo en la maestra: se estima con el margen por defecto
     const desc = l.nombre;
-    items.push({ product_id: master?.id ?? null, sku: l.sku, description: desc, qty: l.cantidad, cost, ...(source === 'margen' && hasCost ? { margin: m } : { unit_price: l.unit_net }) });
+    items.push({ product_id: master?.id ?? null, sku: l.sku, description: desc, qty: l.cantidad, cost, ...((source === 'margen' || l.crm) && hasCost ? { margin: m } : { unit_price: l.unit_net }) });
   }
   const conv = await ensureConversation(ctx.session);
   const notes = [`Cotización generada por el asistente virtual de Quot.`, `Despacho: ${cfg.shippingText}.`, args.notas || ''].filter(Boolean).join('\n');
@@ -137,6 +151,7 @@ export async function generarCotizacion(args, ctx) {
     despacho: cfg.shippingText,
     ...(base ? { link_pdf: `${base}/api/chatbot/quote-pdf?${pdfLinkParams(q.id)}` } : { nota_pdf: 'El PDF queda disponible para el ejecutivo; el cliente lo recibirá de él.' }),
     pago: 'El PDF incluye los datos para pagar por transferencia.',
+    ...(r.lines.some((l) => l.crm) ? { aviso: `Sin stock publicado para: ${r.lines.filter((l) => l.crm).map((l) => l.nombre).join(', ')}. Dile al cliente que el ejecutivo le confirmará disponibilidad y plazo de entrega.` } : {}),
   };
   // Copia automática al correo registrado (con el PDF adjunto); si falla, el bot igual entrega el enlace
   const mail = await sendQuoteEmail(q.id, { trigger: 'bot' });
