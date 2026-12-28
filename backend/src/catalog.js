@@ -22,6 +22,7 @@ const SYNONYMS = [
   ['inalambrico', 'wireless', 'bluetooth'],
   ['movil', 'mobile', 'handheld', 'terminal', 'pda'],
   ['zebra', 'zbr'],
+  ['curso', 'cursos', 'capacitacion', 'capacitaciones', 'capacitar', 'taller', 'talleres', 'entrenamiento', 'formacion', 'clase', 'clases', 'certificacion', 'workshop'],
 ];
 const SYN_INDEX = new Map();
 for (const g of SYNONYMS) for (const t of g) SYN_INDEX.set(t, g);
@@ -35,7 +36,9 @@ export function buildSearchText(p) {
 export function buildTsQueries(q) {
   const tokens = norm(q).split(' ').map((t) => t.replace(/[^a-z0-9]/g, '')).filter((t) => t.length >= 2 && !STOP.has(t)).slice(0, 8);
   if (!tokens.length) return null;
-  const groups = tokens.map((t) => [...new Set(SYN_INDEX.get(t) || [t])].map((x) => x.replace(/[^a-z0-9]/g, '')).filter(Boolean));
+  // El texto indexado pierde las tildes y el stemmer de Postgres solo reconoce «-ación/-aciones» con tilde: «capacitacion» no encontraría «capacitaciones». Se prueban ambas formas.
+  const variants = (t) => (/ciones$/.test(t) ? [t, t.slice(0, -2)] : /cion$/.test(t) ? [t, `${t}es`] : /siones$/.test(t) ? [t, t.slice(0, -2)] : /sion$/.test(t) ? [t, `${t}es`] : [t]);
+  const groups = tokens.map((t) => [...new Set((SYN_INDEX.get(t) || [t]).flatMap(variants))].map((x) => x.replace(/[^a-z0-9]/g, '')).filter(Boolean));
   const grp = (g) => '(' + g.join(' | ') + ')';
   return { and: groups.map(grp).join(' & '), or: groups.map(grp).join(' | '), tokens };
 }
@@ -168,3 +171,14 @@ export const priceInfo = (net) => {
     ? { precio_neto: Math.round(base / 1.19), precio_con_iva: base }
     : { precio_neto: base, precio_con_iva: Math.round(base * 1.19) };
 };
+
+let catCache = { at: 0, list: [] };
+/** Categorías distintas de la tienda (para que el bot sepa qué existe: capacitaciones, impresoras, etc.). Caché de 5 min. */
+export async function catalogCategories(max = 60) {
+  if (Date.now() - catCache.at < 300000) return catCache.list;
+  const { rows } = await query("SELECT categories FROM catalog_products WHERE categories <> ''");
+  const n = new Map();
+  for (const r of rows) for (const c of String(r.categories).split(' > ')) { const k = c.trim(); if (k) n.set(k, (n.get(k) || 0) + 1); }
+  catCache = { at: Date.now(), list: [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, max).map(([k]) => k) };
+  return catCache.list;
+}

@@ -125,3 +125,32 @@ test('armar_carrito rechaza productos solo-CRM y generar_cotizacion los cotiza c
   assert.equal(q.total_con_iva, 476000);
   assert.match(q.aviso, /Cabezal/);
 });
+
+test('auditoría «cursos»: «capacitación» (sin tilde) encuentra la categoría «Capacitaciones» y el bot la conoce', async () => {
+  const { buildSearchText, searchCatalog, catalogCategories } = await import('../src/catalog.js');
+  const p = { sku: 'CAP-ZEBRA-01', name: 'Taller de operación de impresoras Zebra', categories: 'Capacitaciones', short_description: 'Para tu equipo', description: '', attributes: '' };
+  await query("INSERT INTO catalog_products(wc_id,sku,name,short_description,description,search_text,categories,regular_price,price,stock_status,permalink,product_type) VALUES(9001,$1,$2,$3,'',$4,$5,10000,10000,'instock','https://quot.cl/x','simple')",
+    [p.sku, p.name, p.short_description, buildSearchText(p), p.categories]);
+  for (const q of ['capacitación', 'capacitacion', 'capacitaciones', 'cursos', 'quiero un curso', 'talleres', 'entrenamiento para mi equipo']) {
+    assert.ok((await searchCatalog({ query: q })).some((r) => r.sku === 'CAP-ZEBRA-01'), `«${q}» debe encontrar la capacitación`);
+  }
+  assert.ok((await catalogCategories()).includes('Capacitaciones'));
+  const pr = systemPrompt('', { categories: ['Capacitaciones', 'Impresoras'] });
+  assert.match(pr, /Capacitaciones · Impresoras/);
+  assert.doesNotMatch(pr, /herramientas \(cursos/); // ya no se lista como algo ajeno al catálogo
+  assert.match(pr, /NUNCA digas "no ofrecemos"/);
+});
+
+test('auditoría: si el modelo niega sin haber encontrado nada, se reemplaza la respuesta', async () => {
+  const { handleUserMessage, createSession } = await import('../src/chatbot/engine.js');
+  F.llmQueue = [llmText('Lamentablemente no ofrecemos cursos.')];
+  const { id } = await createSession();
+  const session = (await query('SELECT * FROM chat_sessions WHERE id=$1', [id])).rows[0];
+  const r = await handleUserMessage(session, 'Tienen cursos?');
+  const txt = JSON.stringify(r);
+  assert.doesNotMatch(txt, /no ofrecemos cursos/);
+  assert.match(txt, /No lo encontré/);
+  F.llmQueue = [llmText('No tenemos descuentos por volumen en línea, pero un ejecutivo puede verlo.')];
+  const r2 = await handleUserMessage(session, 'Hay descuentos?');
+  assert.match(JSON.stringify(r2), /No tenemos descuentos/);
+});

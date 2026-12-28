@@ -1,5 +1,5 @@
 import { query } from '../db.js';
-import { searchCatalog, priceInfo, wcToRow } from '../catalog.js';
+import { searchCatalog, priceInfo, wcToRow, catalogCategories } from '../catalog.js';
 import { wcEnabled, wcGetProduct, wcFindBySku, wcVariations, wcOrderStatus } from '../woo.js';
 import { formatRut, validRut } from '../util.js';
 import { armarCarrito, generarCotizacion } from './commerce.js';
@@ -295,9 +295,10 @@ export async function runTool(name, args, ctx) {
       ok: true,
       total: resultados.length,
       resultados,
+      ...(resultados.length ? {} : { categorias_disponibles: await catalogCategories().catch(() => []) }),
       nota: resultados.length
         ? `Para precio y stock llama a ver_producto.${crmOnly.length ? " Los de origen 'catalogo_crm' no están en la tienda online: se ofrecen solo por cotización (generar_cotizacion), no con armar_carrito." : ''}`
-        : 'Sin resultados. Prueba otros términos o deriva a un ejecutivo.',
+        : 'Sin resultados. Antes de rendirte prueba con un sinónimo o con la categoría (mira categorias_disponibles). Si sigue sin resultados di "no lo encontré en el catálogo" (nunca "no ofrecemos") y ofrece derivar a un ejecutivo.',
     };
   }
   if (name === 'ver_producto') {

@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { query, getSettings } from '../db.js';
 import { botConfig, chatbotTokenSecret, wcConfig, apiPublicUrl } from '../config.js';
 import { HttpError, formatRut, validRut, waNumber } from '../util.js';
-import { norm } from '../catalog.js';
+import { norm, catalogCategories } from '../catalog.js';
 import { callLLM as callClaude, llmEnabled } from './llm.js';
 import { TOOLS, runTool, validateArgs } from './tools.js';
 import { systemPrompt } from './prompt.js';
@@ -16,6 +16,7 @@ const HANDOFF_REPLY = 'Listo, derivé tu solicitud a un ejecutivo de Quot. Se po
 const CONTACT_MAIL = 'contacto@quot.cl';
 const NO_DATA_REPLY = `Sin esos datos no puedo completar la derivación a un ejecutivo, porque se contactará contigo por correo o WhatsApp. Si prefieres no dejarlos, puedes escribirnos directamente a ${CONTACT_MAIL} y te atenderemos por ahí.`;
 const GUARD_REPLY = 'Para darte un valor exacto prefiero que lo confirme un ejecutivo. ¿Quieres que te derive con uno?';
+const DENIAL = /\bno (?:ofrecemos|vendemos|tenemos|contamos con|manejamos|trabajamos|disponemos de)\b(?!\s+(?:descuento|rebaja|promoci|condicion|precio|stock))/i;
 const ERROR_REPLY = 'Tuve un problema técnico para responderte. ¿Puedes intentar de nuevo?';
 
 // ------------------------------------------------------------------ sesiones anónimas con token firmado
@@ -264,9 +265,10 @@ export async function handleUserMessage(session, rawText) {
     let done = false;
     let nudged = false;
     const guides = await guidesForPrompt().catch(() => '');
+    const categories = await catalogCategories().catch(() => []);
     const whatsapp = waNumber((await getSettings()).chatbot_whatsapp);
     for (let i = 0; i < cfg.maxToolIterations && !done; i++) {
-      const resp = await callClaude({ system: systemPrompt(guides, { whatsapp }) + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
+      const resp = await callClaude({ system: systemPrompt(guides, { whatsapp, categories }) + (pending ? PENDING_NOTE : ''), messages, tools: TOOLS });
       const blocks = Array.isArray(resp.content) ? resp.content : [];
       const uses = blocks.filter((b) => b.type === 'tool_use');
       if (resp.stop_reason !== 'tool_use' || !uses.length) {
@@ -332,6 +334,11 @@ export async function handleUserMessage(session, rawText) {
   // Regla dura: ningún monto en la respuesta que no provenga de una herramienta (o del propio cliente).
   if (amountsIn(reply).some((a) => !allowedAmounts.has(a))) {
     reply = GUARD_REPLY;
+    failed = true;
+  }
+  // Regla dura: no se puede negar que Quot ofrece algo sin haber encontrado nada en el catálogo en este turno (evita «no ofrecemos cursos»)
+  if (!found && !handedOff && DENIAL.test(reply)) {
+    reply = 'No lo encontré en nuestro catálogo, pero puede que lo gestionemos de otra forma. ¿Quieres que te derive con un ejecutivo o prefieres que lo busque con otras palabras?';
     failed = true;
   }
   if (zeroSearches > 0 && !found) failed = true;
