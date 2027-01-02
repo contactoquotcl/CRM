@@ -384,9 +384,17 @@ test('respuesta del cliente leída: si pide baja se archiva todo el conjunto; si
   assert.equal(rep.live, true);
   assert.match(rep.messages.at(-1).text, /otra marca más barata/);
   assert.equal((await api('GET', '/api/followups/reply/999999')).status, 404);
-  // Al retomar (volver a manual) ya no requiere respuesta
-  await api('POST', '/api/followups/mode', { body: { lead_ids: [b.q.lead_id], mode: 'manual' } });
-  assert.equal((await api('GET', '/api/followups')).data.rows.find((x) => x.lead_id === b.q.lead_id).needs_reply, false);
+  assert.ok(rep.thread_id);
+  // Archivar ya: pasa a «Archivado» sin enviar correo, sale de la cola y queda registrado
+  const sentBefore = fakes.state.gmailSent.length + fakes.state.mails.length;
+  const ar = (await api('POST', '/api/followups/archive', { body: { lead_ids: [b.q.lead_id] } })).data;
+  assert.equal(ar.archived, 1);
+  assert.equal(await stateName(b.q.lead_id), 'Archivado');
+  assert.equal(fakes.state.gmailSent.length + fakes.state.mails.length, sentBefore);
+  assert.ok(!(await api('GET', '/api/followups')).data.rows.some((x) => x.lead_id === b.q.lead_id));
+  assert.match((await query('SELECT comments FROM leads WHERE id=$1', [b.q.lead_id])).rows[0].comments, /Archivada manualmente/);
+  assert.equal((await api('GET', `/api/followups/log?lead_id=${b.q.lead_id}`)).data[0].status, 'movido');
+  assert.equal((await api('POST', '/api/followups/archive', { body: { lead_ids: [] } })).status, 400);
   // con la opción apagada solo pausa
   await api('PUT', '/api/settings', { body: { followup_auto_archive: '0' } });
   const c = await mk('off@cliente.cl', validRut(81000333));

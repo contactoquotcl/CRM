@@ -449,12 +449,37 @@ export async function replyMessages(leadId) {
   if (!g) return null;
   const saved = (await query("SELECT error AS text, created_at FROM followup_emails WHERE step='reply' AND lead_id = ANY($1::int[]) ORDER BY id DESC LIMIT 1", [g.lead_ids])).rows[0];
   const fallback = saved ? [{ from: g.email || '', subject: '', date: saved.created_at, text: saved.text || '' }] : [];
-  if (mailConfig().provider !== 'gmail' || !mailEnabled()) return { messages: fallback, live: false };
+  if (mailConfig().provider !== 'gmail' || !mailEnabled()) return { messages: fallback, live: false, thread_id: '', account: '' };
   const threads = (await query("SELECT DISTINCT thread_id FROM followup_emails WHERE lead_id = ANY($1::int[]) AND thread_id <> '' AND status IN ('enviado','respuesta')", [g.lead_ids])).rows.map((r) => r.thread_id);
   const messages = [];
   try {
     for (const t of threads) messages.push(...(await gmailThreadReplies(t)));
-  } catch (e) { return { messages: fallback, live: false, error: `No pude leer Gmail (${e.message}): se muestra el extracto guardado.` }; }
+  } catch (e) { return { messages: fallback, live: false, thread_id: threads.at(-1) || '', account: mailConfig().fromEmail || '', error: `No pude leer Gmail (${e.message}): se muestra el extracto guardado.` }; }
   messages.sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return { messages: messages.length ? messages : fallback, live: messages.length > 0 };
+  return { messages: messages.length ? messages : fallback, live: messages.length > 0, thread_id: threads.at(-1) || '', account: mailConfig().fromEmail || '' };
+}
+
+/** Archiva de inmediato (sin correo) todo el conjunto de cada cliente indicado: pasa a «Archivado» en el pipeline y deja nota e historial. */
+export async function archiveNow(leadIds, { userId = null, userName = '' } = {}) {
+  const archId = (await query("SELECT id FROM pipeline_states WHERE lower(name) LIKE 'archiv%' ORDER BY id LIMIT 1")).rows[0]?.id;
+  if (!archId) throw new Error('No existe la etapa «Archivado» en el pipeline');
+  const gs = await groups();
+  const done = new Set();
+  const results = [];
+  for (const id of leadIds.map(Number)) {
+    if (done.has(id)) continue;
+    const g = gs.find((x) => x.lead_ids.includes(id));
+    if (!g) { results.push({ lead_id: id, ok: false, message: 'No está en una etapa de seguimiento' }); continue; }
+    g.lead_ids.forEach((i) => done.add(i));
+    for (const lid of g.lead_ids) {
+      const mq = g.quotes.find((x) => x.lead_id === lid);
+      const note = `[${today()}] Archivada manualmente desde Seguimiento${userName ? ` por ${userName}` : ''}. Etapa: ${g.state_name} → Archivado.`;
+      await query("UPDATE leads SET state_id=$1, state_date=$2, state_changed_at=now(), follow_mode='manual', follow_sched_at=NULL, follow_sched_step='', comments=$3, updated_at=now() WHERE id=$4",
+        [archId, today(), [g.lead_comments_by_id?.[lid], note].filter(Boolean).join('\n'), lid]);
+      await query("INSERT INTO followup_emails(quote_id, lead_id, quote_number, step, to_email, subject, status, trigger, from_state, to_state, sent_by, batch) VALUES($1,$2,$3,'close',$4,'(archivada manualmente)','movido','manual',$5,'Archivado',$6,'')",
+        [mq?.quote_id || null, lid, String(g.number ?? ''), g.email || '', g.state_name, userId]);
+    }
+    results.push({ lead_id: g.lead_id, number: g.number, ok: true, message: `Archivada${g.quote_count > 1 ? ` (${g.quote_count} cotizaciones)` : ''}` });
+  }
+  return results;
 }

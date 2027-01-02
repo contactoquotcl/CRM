@@ -48,6 +48,7 @@ export default function Followups() {
   const [results, setResults] = useState(null);
   const [sched, setSched] = useState(null); // { ids, at }
   const [drawer, setDrawer] = useState(null); // { row, detail, reply }
+  const [archAsk, setArchAsk] = useState(null); // ids a archivar (con confirmación)
 
   const load = useCallback(async () => {
     try {
@@ -130,6 +131,18 @@ export default function Followups() {
     setError(''); setMsg('');
     try { await api.post('/api/followups/mode', { lead_ids: list, mode }); setMsg(`${list.length} cliente(s) en modo ${MODE[mode][0].toLowerCase()}.`); setSel(new Set()); setDrawer(null); await load(); } catch (e) { fail(e); }
   };
+  const doArchive = async () => {
+    setBusy(true); setError(''); setMsg('');
+    try {
+      const r = await api.post('/api/followups/archive', { lead_ids: archAsk });
+      setMsg(`Archivadas: ${r.archived}${r.failed ? ` · con problemas: ${r.failed}` : ''}.`);
+      setArchAsk(null); setDrawer(null); setSel(new Set()); await load();
+    } catch (e) { fail(e); setArchAsk(null); } finally { setBusy(false); }
+  };
+  // Responder: abre el hilo en Gmail (si se conoce) o un correo nuevo al cliente
+  const replyHref = (r, rp) => (rp?.thread_id && rp?.account
+    ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(rp.account)}#all/${rp.thread_id}`
+    : `mailto:${r.email || ''}?subject=${encodeURIComponent(`Re: Cotización N° ${r.number}`)}`);
   const checkReplies = async () => {
     setError(''); setMsg(''); setBusy(true);
     try { const r = await api.post('/api/followups/check-replies'); setMsg(r.count ? `Clientes que respondieron (pausados): ${r.replied.map((x) => 'N° ' + x.number).join(', ')}.` : 'Nadie ha respondido todavía.'); await load(); } catch (e) { fail(e); } finally { setBusy(false); }
@@ -174,6 +187,7 @@ export default function Followups() {
           {r.follow_mode !== 'auto' && item('Activar automático', () => setMode('auto', one))}
           {r.follow_mode !== 'pausado' && item('Pausar seguimiento', () => setMode('pausado', one))}
           {r.follow_mode !== 'manual' && item('Volver a manual', () => setMode('manual', one))}
+          {item('Archivar ahora…', () => setArchAsk(one))}
           <Link to="/pipeline">Abrir el pipeline</Link>
         </div>
       </details>
@@ -238,6 +252,7 @@ export default function Followups() {
                   <button type="button" onClick={() => setMode('auto')}>Activar automático</button>
                   <button type="button" onClick={() => setMode('manual')}>Volver a manual</button>
                   <button type="button" onClick={() => unsched()}>Cancelar programación</button>
+                  <button type="button" onClick={() => setArchAsk(ids)}>Archivar ahora…</button>
                 </div>
               </details>
               <button className="btn small" onClick={() => setSel(new Set())}>Limpiar</button>
@@ -334,6 +349,8 @@ export default function Followups() {
               <button className="btn small" onClick={() => openSched([drawer.row.lead_id])}>Programar…</button>
               {drawer.row.follow_sched_at && <button className="btn small" onClick={() => unsched([drawer.row.lead_id])}>Cancelar programación</button>}
               {drawer.row.follow_mode !== 'pausado' && <button className="btn small" onClick={() => setMode('pausado', [drawer.row.lead_id])}>Pausar</button>}
+              <a className="btn small" href={replyHref(drawer.row, drawer.reply)} target="_blank" rel="noreferrer" title="Abre el hilo en Gmail (o un correo nuevo) para responderle">Responder</a>
+              <button className="btn small danger" onClick={() => setArchAsk([drawer.row.lead_id])} title="Pasa la cotización a Archivado sin enviar correo">Archivar ahora</button>
               <Link className="btn small" to="/pipeline">Abrir el pipeline</Link>
             </div>
             {!drawer.detail && <p className="muted">Cargando…</p>}
@@ -381,6 +398,13 @@ export default function Followups() {
             <button className="btn" onClick={() => setConfirm(null)}>Cancelar</button>
             <button className="btn primary" disabled={busy} onClick={send}>{busy ? 'Enviando…' : `Confirmar (${confirm.ids.length})`}</button>
           </div>
+        </Modal>
+      )}
+      {archAsk && (
+        <Modal title={`Archivar ${archAsk.length} cliente(s)`} onClose={() => setArchAsk(null)}>
+          <p>Pasarán a <strong>Archivado</strong> en el pipeline <strong>sin enviar ningún correo</strong> (incluye todas las cotizaciones agrupadas de cada cliente), saldrán del seguimiento y se cancelan sus envíos programados.</p>
+          <p className="muted small">Si más adelante se necesita, se puede mover de vuelta desde el pipeline.</p>
+          <div className="modal-actions"><button className="btn" onClick={() => setArchAsk(null)}>Cancelar</button><button className="btn primary" disabled={busy} onClick={doArchive}>{busy ? 'Archivando…' : 'Archivar'}</button></div>
         </Modal>
       )}
       {sched && (

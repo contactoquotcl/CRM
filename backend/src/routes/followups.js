@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../auth.js';
 import { HttpError } from '../util.js';
 import { query } from '../db.js';
-import { queue, detail, replyMessages, advance, preview, history, runAuto, checkReplies, schedule, unschedule, expandLeadIds } from '../followup.js';
+import { queue, detail, replyMessages, archiveNow, advance, preview, history, runAuto, checkReplies, schedule, unschedule, expandLeadIds } from '../followup.js';
 
 export const followupsRouter = Router();
 followupsRouter.use(authenticate);
@@ -71,4 +71,13 @@ followupsRouter.post('/unschedule', async (req, res) => {
   if (!list.length) throw new HttpError(400, 'Selecciona al menos una');
   await unschedule(list);
   res.json({ ok: true, updated: list.length });
+});
+
+// Archivar ya (sin correo): el cliente sale del seguimiento y la tarjeta pasa a «Archivado».
+followupsRouter.post('/archive', async (req, res) => {
+  const list = ids(req.body);
+  if (!list.length) throw new HttpError(400, 'Selecciona al menos una');
+  let results;
+  try { results = await archiveNow(list, { userId: req.user.id, userName: req.user.name }); } catch (e) { throw new HttpError(400, e.message); }
+  res.json({ results, archived: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
 });
