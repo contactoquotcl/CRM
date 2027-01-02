@@ -9,20 +9,44 @@ const STAGE_COLOR = { Cotizado: '#2563eb', 'Seguimiento 1': '#d97706', 'Seguimie
 const MODE = { manual: ['Manual', '#64748b'], auto: ['Automático', '#16a34a'], pausado: ['Pausado', '#b45309'] };
 const STEP_LABEL = { s1: 'Seguimiento 1', s2: 'Seguimiento 2', close: 'Archivado', reply: 'Respuesta del cliente', quote: 'Cotización enviada' };
 const fmtDT = (t) => new Date(t).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' });
+const cut = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+
+// Cada cliente cae en un solo grupo de trabajo; de eso sale su «situación» y la acción principal de la fila
+const BUCKETS = [
+  ['respuesta', 'Respondieron', '#dc2626', 'El cliente escribió: requiere tu respuesta'],
+  ['hoy', 'Tocan hoy', '#16a34a', 'Ya cumplieron los días de su etapa'],
+  ['auto', 'Automáticos / programados', '#0891b2', 'Saldrán solos o ya tienen fecha'],
+  ['espera', 'Esperando', '#64748b', 'Aún no cumplen los días de su etapa'],
+  ['problema', 'Con problema / pausados', '#b45309', 'Sin correo válido o pausados'],
+];
+const RANK = Object.fromEntries(BUCKETS.map(([k], i) => [k, i]));
+const nextLabel = (r) => (r.state_name === 'Seguimiento 2' ? 'archivar' : `enviar ${r.next_label}`);
+function situation(r) {
+  const noMail = r.problems.includes('sin correo válido');
+  if (r.needs_reply) return { bucket: 'respuesta', title: 'Respondió', sub: r.reply?.text ? `“${cut(r.reply.text, 110)}”` : 'Revisa tu casilla y contéstale', color: '#dc2626' };
+  if (noMail) return { bucket: 'problema', title: 'Sin correo válido', sub: 'Corrige el correo para poder seguirlo', color: '#dc2626' };
+  if (r.follow_mode === 'pausado') return { bucket: 'problema', title: 'Pausado', sub: 'No se enviará nada hasta que lo retomes', color: '#b45309' };
+  if (r.follow_sched_at) return { bucket: 'auto', title: `Programado: ${fmtDT(r.follow_sched_at)}`, sub: `Saldrá solo: ${nextLabel(r)}`, color: '#0891b2' };
+  if (r.due) return { bucket: 'hoy', title: `Toca hoy: ${nextLabel(r)}`, sub: r.follow_mode === 'auto' ? 'Automático: saldrá en el próximo ciclo' : `${r.days_in_state} d en ${r.state_name}`, color: '#16a34a' };
+  if (r.follow_mode === 'auto') return { bucket: 'auto', title: `Automático en ${r.due_in_days} d`, sub: `Enviará: ${nextLabel(r)}`, color: '#0891b2' };
+  return { bucket: 'espera', title: `En ${r.due_in_days} d: ${nextLabel(r)}`, sub: `${r.days_in_state} d en ${r.state_name}`, color: '#64748b' };
+}
 
 export default function Followups() {
   const [data, setData] = useState(null);
   const [channel, setChannel] = useState('all');
   const [view, setView] = useState('lista'); // lista | historial
+  const [bucket, setBucket] = useState('todos');
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState(new Set());
   const [log, setLog] = useState([]);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(null); // { preview, ids }
+  const [confirm, setConfirm] = useState(null); // { groups, ids }
   const [results, setResults] = useState(null);
   const [sched, setSched] = useState(null); // { ids, at }
+  const [drawer, setDrawer] = useState(null); // { row, detail }
 
   const load = useCallback(async () => {
     try {
@@ -39,67 +63,113 @@ export default function Followups() {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
   }, [load]);
   useEffect(() => { setSel(new Set()); }, [view, channel]);
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setDrawer(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
 
-  // Una sola tabla con todos los clientes en seguimiento: primero los que ya tocan (más días en la etapa arriba)
+  const all = useMemo(() => (data?.rows || []).map((r) => ({ ...r, sit: situation(r) })), [data]);
+  const counts = useMemo(() => Object.fromEntries(BUCKETS.map(([k]) => [k, all.filter((r) => r.sit.bucket === k).length])), [all]);
+  // Primero lo que requiere una persona (respondieron), luego lo que toca hoy; dentro de cada grupo, más días en la etapa arriba
   const rows = useMemo(() => {
     const t = search.trim().toLowerCase();
-    return (data?.rows || [])
+    return all
+      .filter((r) => bucket === 'todos' || r.sit.bucket === bucket)
       .filter((r) => !t || `${r.number} ${r.razon_social} ${r.contact} ${r.email} ${(r.created_by_names || []).join(' ')}`.toLowerCase().includes(t))
-      .sort((a, b) => Number(b.due && !b.problems.length) - Number(a.due && !a.problems.length) || b.days_in_state - a.days_in_state);
-  }, [data, search]);
-  const counts = useMemo(() => Object.fromEntries(STAGES.map((s) => [s, (data?.rows || []).filter((r) => r.state_name === s).length])), [data]);
-  const dueCount = useMemo(() => (data?.rows || []).filter((r) => r.due && !r.problems.length).length, [data]);
+      .sort((a, b) => RANK[a.sit.bucket] - RANK[b.sit.bucket] || b.days_in_state - a.days_in_state);
+  }, [all, bucket, search]);
   const allSel = rows.length > 0 && rows.every((r) => sel.has(r.lead_id));
   const toggle = (id) => setSel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const ids = [...sel];
+  const byId = (id) => all.find((r) => r.lead_id === id);
 
-  const openConfirm = async () => {
+  const fail = (e) => setError(e.message);
+  const openConfirm = async (list = ids) => {
     setError(''); setMsg('');
     try {
       // Los seleccionados pueden estar en distintas etapas: una vista previa por cada paso distinto
-      const chosen = rows.filter((r) => sel.has(r.lead_id));
+      const chosen = list.map(byId).filter(Boolean);
       const groups = [];
       for (const st of STAGES) {
         const inStage = chosen.filter((r) => r.state_name === st);
         if (inStage.length) groups.push({ state: st, count: inStage.length, preview: await api.get(`/api/followups/preview/${inStage[0].lead_id}`) });
       }
-      setConfirm({ groups, ids });
-    } catch (e) { setError(e.message); }
+      setConfirm({ groups, ids: list });
+    } catch (e) { fail(e); }
   };
   const send = async () => {
     setBusy(true);
     try {
       const r = await api.post('/api/followups/send', { lead_ids: confirm.ids });
-      setConfirm(null); setResults(r); setSel(new Set()); await load();
-    } catch (e) { setError(e.message); setConfirm(null); } finally { setBusy(false); }
+      setConfirm(null); setDrawer(null); setResults(r); setSel(new Set()); await load();
+    } catch (e) { fail(e); setConfirm(null); } finally { setBusy(false); }
   };
-  const openSched = () => {
+  const openSched = (list = ids) => {
     const d = new Date(Date.now() + 86400000); d.setHours(9, 0, 0, 0);
     const pad = (n) => String(n).padStart(2, '0');
-    setSched({ ids, at: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` });
+    setSched({ ids: list, at: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` });
   };
   const doSched = async () => {
     setBusy(true); setError('');
     try {
       const r = await api.post('/api/followups/schedule', { lead_ids: sched.ids, at: new Date(sched.at).toISOString() });
-      setSched(null); setSel(new Set()); setResults({ sent: r.scheduled, failed: r.failed, results: r.results, scheduled: true }); await load();
-    } catch (e) { setError(e.message); } finally { setBusy(false); }
+      setSched(null); setDrawer(null); setSel(new Set()); setResults({ sent: r.scheduled, failed: r.failed, results: r.results, scheduled: true }); await load();
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const unsched = async () => {
+  const unsched = async (list = ids) => {
     setError(''); setMsg('');
-    try { await api.post('/api/followups/unschedule', { lead_ids: ids }); setMsg('Programación cancelada.'); setSel(new Set()); await load(); } catch (e) { setError(e.message); }
+    try { await api.post('/api/followups/unschedule', { lead_ids: list }); setMsg('Programación cancelada.'); setSel(new Set()); setDrawer(null); await load(); } catch (e) { fail(e); }
   };
-  const setMode = async (mode) => {
+  const setMode = async (mode, list = ids) => {
     setError(''); setMsg('');
-    try { await api.post('/api/followups/mode', { lead_ids: ids, mode }); setMsg(`${ids.length} cotización(es) en modo ${MODE[mode][0].toLowerCase()}.`); setSel(new Set()); await load(); } catch (e) { setError(e.message); }
+    try { await api.post('/api/followups/mode', { lead_ids: list, mode }); setMsg(`${list.length} cliente(s) en modo ${MODE[mode][0].toLowerCase()}.`); setSel(new Set()); setDrawer(null); await load(); } catch (e) { fail(e); }
   };
   const checkReplies = async () => {
     setError(''); setMsg(''); setBusy(true);
-    try { const r = await api.post('/api/followups/check-replies'); setMsg(r.count ? `Clientes que respondieron (pausados): ${r.replied.map((x) => 'N° ' + x.number).join(', ')}.` : 'Nadie ha respondido todavía.'); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try { const r = await api.post('/api/followups/check-replies'); setMsg(r.count ? `Clientes que respondieron (pausados): ${r.replied.map((x) => 'N° ' + x.number).join(', ')}.` : 'Nadie ha respondido todavía.'); await load(); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   const runAuto = async () => {
     setError(''); setMsg(''); setBusy(true);
-    try { const r = await api.post('/api/followups/run-auto'); setMsg(`Seguimientos automáticos enviados ahora: ${r.sent}.`); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try { const r = await api.post('/api/followups/run-auto'); setMsg(`Seguimientos automáticos enviados ahora: ${r.sent}.`); await load(); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const openDrawer = async (r) => {
+    setDrawer({ row: r, detail: null });
+    try { setDrawer({ row: r, detail: await api.get(`/api/followups/detail/${r.lead_id}`) }); } catch (e) { fail(e); }
+  };
+
+  // Acción principal de la fila según su situación
+  const primary = (r) => {
+    const one = [r.lead_id];
+    switch (r.sit.bucket) {
+      case 'respuesta': return <button className="btn primary small" onClick={() => openDrawer(r)}>Ver respuesta</button>;
+      case 'problema': return r.follow_mode === 'pausado' && !r.problems.includes('sin correo válido')
+        ? <button className="btn small" onClick={() => setMode('manual', one)}>Retomar</button>
+        : <button className="btn small" onClick={() => openDrawer(r)}>Revisar</button>;
+      case 'auto': return r.follow_sched_at ? <button className="btn small" onClick={() => unsched(one)}>Cancelar prog.</button> : <button className="btn small" onClick={() => openConfirm(one)}>Enviar ahora</button>;
+      case 'hoy': return <button className="btn primary small" onClick={() => openConfirm(one)}>{r.state_name === 'Seguimiento 2' ? 'Archivar' : `Enviar ${r.next_label}`}</button>;
+      default: return <button className="btn small" onClick={() => openConfirm(one)}>Enviar ahora</button>;
+    }
+  };
+  const menu = (r) => {
+    const one = [r.lead_id];
+    const close = (e) => e.currentTarget.closest('details').removeAttribute('open');
+    const item = (label, fn) => <button type="button" onClick={(e) => { close(e); fn(); }}>{label}</button>;
+    return (
+      <details className="rowmenu">
+        <summary aria-label="Más acciones">⋯</summary>
+        <div className="rowmenu-body">
+          {item('Ver detalle y línea de tiempo', () => openDrawer(r))}
+          {item('Programar envío…', () => openSched(one))}
+          {r.follow_sched_at && item('Cancelar programación', () => unsched(one))}
+          {r.follow_mode !== 'auto' && item('Activar automático', () => setMode('auto', one))}
+          {r.follow_mode !== 'pausado' && item('Pausar seguimiento', () => setMode('pausado', one))}
+          {r.follow_mode !== 'manual' && item('Volver a manual', () => setMode('manual', one))}
+          <Link to="/pipeline">Abrir el pipeline</Link>
+        </div>
+      </details>
+    );
   };
 
   return (
@@ -110,59 +180,84 @@ export default function Followups() {
           <option value="all">Todas las cotizaciones</option>
           <option value="ia">Solo cotizaciones del bot (IA)</option>
         </select>
+        <details className="rowmenu" style={{ marginLeft: 'auto' }}>
+          <summary className="btn small" aria-label="Herramientas">⚙ Herramientas</summary>
+          <div className="rowmenu-body right">
+            {data?.provider === 'Gmail' && <button type="button" disabled={busy} onClick={checkReplies} title="Revisa en Gmail si los clientes respondieron y pausa esas cotizaciones">Revisar respuestas ahora</button>}
+            <button type="button" disabled={busy} onClick={runAuto} title="Envía ahora los automáticos que ya cumplieron los días">Ejecutar automáticos ahora</button>
+          </div>
+        </details>
       </div>
       {data && !data.configured && <Alert>El envío de correos aún no está configurado. Ve a <Link to="/admin">Admin → Integraciones (claves) → Correo de seguimiento</Link> y carga la clave del servicio.</Alert>}
       <Alert>{error}</Alert>
       <Alert kind="ok">{msg}</Alert>
       {data?.hidden_without_quote > 0 && <p className="muted small">Hay {data.hidden_without_quote} leads en etapas de cotización sin N° de cotización (derivaciones del chat sin cotizar): no se incluyen aquí.</p>}
-      {data && <p className="muted small">Correos enviados hoy: <strong>{data.sent_today}</strong>{data.daily_limit ? ` de ${data.daily_limit} permitidos` : ''} · Servicio: {data.provider} · Cada correo lleva el PDF adjunto cuando la cotización está registrada y responde a contacto@quot.cl.{data.provider === 'Gmail' ? ' Si el cliente responde, la cotización se pausa sola.' : ''}</p>}
+      {data && <p className="muted small">Correos enviados hoy: <strong>{data.sent_today}</strong>{data.daily_limit ? ` de ${data.daily_limit} permitidos` : ''} · Servicio: {data.provider}</p>}
 
       <div className="row" style={{ marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
         <div className="seg">
           <button className={view === 'lista' ? 'on' : ''} onClick={() => setView('lista')}>Clientes en seguimiento ({data?.rows?.length ?? 0})</button>
           <button className={view === 'historial' ? 'on' : ''} onClick={() => setView('historial')}>Historial de envíos</button>
         </div>
-        {view === 'lista' && <input className="search" placeholder="Buscar por N°, cliente, contacto o creador…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 340 }} />}
-        {view === 'lista' && data && <span className="muted small">{STAGES.map((st) => `${st}: ${counts[st] ?? 0}`).join(' · ')} · <strong>Ya tocan: {dueCount}</strong></span>}
       </div>
 
       {view === 'lista' && (
         <>
-          <div className="row" style={{ marginBottom: 10, gap: 8 }}>
-            <button className="btn primary" disabled={!ids.length || busy} onClick={openConfirm} title="Cada cliente recibe el siguiente paso según su estado y avanza en el pipeline">
-              {`Enviar siguiente paso y avanzar (${ids.length})`}
-            </button>
-            <button className="btn" disabled={!ids.length || busy} onClick={openSched} title="Elige fecha y hora; se envía solo y avanza de etapa">Programar envío</button>
-            <button className="btn" disabled={!ids.length} onClick={unsched}>Cancelar programación</button>
-            <button className="btn" disabled={!ids.length} onClick={() => setMode('auto')}>Activar automático</button>
-            <button className="btn" disabled={!ids.length} onClick={() => setMode('pausado')}>Pausar (cliente respondió)</button>
-            <button className="btn" disabled={!ids.length} onClick={() => setMode('manual')}>Volver a manual</button>
-            {data?.provider === 'Gmail' && <button className="btn" disabled={busy} onClick={checkReplies} title="Revisa en Gmail si los clientes respondieron y pausa esas cotizaciones">Revisar respuestas</button>}
-            <button className="btn" disabled={busy} onClick={runAuto} title="Envía ahora los automáticos que ya cumplieron los días">Ejecutar automáticos ahora</button>
-            <button className="btn small" onClick={() => setSel(new Set(rows.filter((r) => r.due && !r.problems.length).map((r) => r.lead_id)))}>Seleccionar las que ya tocan</button>
+          <div className="fu-tiles">
+            <button className={`fu-tile ${bucket === 'todos' ? 'on' : ''}`} onClick={() => setBucket('todos')}><strong>{all.length}</strong><span>Todos</span></button>
+            {BUCKETS.map(([k, label, color, hint]) => (
+              <button key={k} className={`fu-tile ${bucket === k ? 'on' : ''} ${k === 'respuesta' && counts[k] ? 'alert' : ''}`} style={{ '--c': color }} onClick={() => setBucket(bucket === k ? 'todos' : k)} title={hint}>
+                <strong>{counts[k] ?? 0}</strong><span>{label}</span>
+              </button>
+            ))}
           </div>
+          <div className="row" style={{ marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+            <input className="search" placeholder="Buscar por N°, cliente, contacto o creador…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 340 }} />
+            {!ids.length && counts.hoy > 0 && <button className="btn small" onClick={() => setSel(new Set(all.filter((r) => r.sit.bucket === 'hoy').map((r) => r.lead_id)))}>Seleccionar los {counts.hoy} que tocan hoy</button>}
+          </div>
+          {ids.length > 0 && (
+            <div className="fu-bulk">
+              <strong>{ids.length} seleccionado(s)</strong>
+              <button className="btn primary small" disabled={busy} onClick={() => openConfirm()} title="Cada cliente recibe el paso que le corresponde y avanza en el pipeline">Enviar siguiente paso</button>
+              <button className="btn small" disabled={busy} onClick={() => openSched()}>Programar…</button>
+              <button className="btn small" onClick={() => setMode('pausado')}>Pausar</button>
+              <details className="rowmenu"><summary className="btn small">Más ▾</summary>
+                <div className="rowmenu-body">
+                  <button type="button" onClick={() => setMode('auto')}>Activar automático</button>
+                  <button type="button" onClick={() => setMode('manual')}>Volver a manual</button>
+                  <button type="button" onClick={() => unsched()}>Cancelar programación</button>
+                </div>
+              </details>
+              <button className="btn small" onClick={() => setSel(new Set())}>Limpiar</button>
+            </div>
+          )}
           <div className="table-wrap">
             <table>
               <thead><tr>
                 <th><input type="checkbox" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(rows.map((r) => r.lead_id)))} aria-label="Seleccionar todas" /></th>
-                <th>N°</th><th>Cliente</th><th>Creada por</th><th>Contacto / correo</th><th className="num">Total c/IVA</th><th>Estado en el pipeline</th><th>Siguiente paso</th><th>Modo</th><th>Último correo</th>
+                <th>N°</th><th>Cliente</th><th className="num">Total c/IVA</th><th>Situación</th><th>Acción</th><th></th>
               </tr></thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.lead_id}>
+                  <tr key={r.lead_id} className={r.sit.bucket === 'respuesta' ? 'fu-alert' : ''}>
                     <td><input type="checkbox" checked={sel.has(r.lead_id)} onChange={() => toggle(r.lead_id)} aria-label={`Seleccionar ${r.number}`} /></td>
-                    <td><strong>{r.number}</strong><div className="muted small">{r.quote_date ? fmtDate(r.quote_date) : ''}</div>{r.quote_count > 1 && <Badge color="#0ea5e9">{r.quote_count} cotizaciones del cliente</Badge>}{!r.has_pdf && <Badge color="#64748b">sin PDF</Badge>}</td>
-                    <td>{r.razon_social}</td>
-                    <td>{r.created_by_names?.length ? r.created_by_names.join(', ') : <span className="muted">—</span>}</td>
-                    <td>{r.contact}<div className="muted small">{r.email || '—'}</div>{r.problems.map((p) => <Badge key={p} color="#dc2626">{p}</Badge>)}</td>
-                    <td className="num">{r.total > 0 ? clp(r.total) : '—'}{r.quote_count > 1 && <div className="muted small">suma de {r.quote_count}</div>}</td>
-                    <td><Badge color={STAGE_COLOR[r.state_name]}>{r.state_name}</Badge><div className="muted small">{r.days_in_state} d en esta etapa</div></td>
-                    <td><div className="small">{r.state_name === 'Seguimiento 2' ? 'Archivar' : `Enviar ${r.next_label}`}</div>{r.due ? <Badge color="#16a34a">ya toca</Badge> : <span className="muted">en {r.due_in_days} d</span>}{r.follow_sched_at && <div><Badge color="#7c3aed">Programado</Badge><div className="small">{fmtDT(r.follow_sched_at)}</div></div>}</td>
-                    <td><Badge color={MODE[r.follow_mode]?.[1]}>{MODE[r.follow_mode]?.[0] || r.follow_mode}</Badge></td>
-                    <td className="small">{r.last_email ? <>{STEP_LABEL[r.last_email.step]} · {r.last_email.status}<br /><span className="muted">{fmtDT(r.last_email.created_at)}</span></> : <span className="muted">—</span>}</td>
+                    <td><a href="#detalle" className="fu-link" onClick={(e) => { e.preventDefault(); openDrawer(r); }}><strong>{r.number}</strong></a><div className="muted small">{r.quote_date ? fmtDate(r.quote_date) : ''}</div>{r.quote_count > 1 && <Badge color="#0ea5e9">{r.quote_count} cotizaciones</Badge>}</td>
+                    <td>
+                      <a href="#detalle" className="fu-link" onClick={(e) => { e.preventDefault(); openDrawer(r); }}>{r.razon_social}</a>
+                      <div className="muted small">{[r.contact, r.email].filter(Boolean).join(' · ') || '—'}</div>
+                      <div className="muted small">{r.created_by_names?.length ? `Creada por ${r.created_by_names.join(', ')}` : ''}</div>
+                    </td>
+                    <td className="num">{r.total > 0 ? clp(r.total) : '—'}</td>
+                    <td>
+                      <div style={{ color: r.sit.color, fontWeight: 600 }}>{r.sit.title}</div>
+                      <div className="muted small fu-sub">{r.sit.sub}</div>
+                      <div className="small" style={{ marginTop: 3 }}><Badge color={STAGE_COLOR[r.state_name]}>{r.state_name}</Badge> <Badge color={MODE[r.follow_mode]?.[1]}>{MODE[r.follow_mode]?.[0] || r.follow_mode}</Badge></div>
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{primary(r)}</td>
+                    <td>{menu(r)}</td>
                   </tr>
                 ))}
-                {data && !rows.length && <tr><td colSpan="10" className="muted">{search ? 'Sin resultados para la búsqueda.' : 'No hay clientes en seguimiento.'}</td></tr>}
+                {data && !rows.length && <tr><td colSpan="7" className="muted">{search || bucket !== 'todos' ? 'Sin resultados con este filtro.' : 'No hay clientes en seguimiento.'}</td></tr>}
               </tbody>
             </table>
           </div>
@@ -189,6 +284,62 @@ export default function Followups() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {drawer && (
+        <>
+          <div className="fu-overlay" onClick={() => setDrawer(null)} />
+          <aside className="fu-drawer" role="dialog" aria-label="Detalle del cliente">
+            <div className="fu-drawer-head">
+              <div>
+                <h3 style={{ margin: 0 }}>{drawer.row.razon_social}</h3>
+                <div className="muted small">N° {drawer.row.number} · {[drawer.row.contact, drawer.row.email].filter(Boolean).join(' · ')}</div>
+              </div>
+              <button className="btn small" onClick={() => setDrawer(null)} aria-label="Cerrar">✕</button>
+            </div>
+            <div className="panel" style={{ borderLeft: `4px solid ${drawer.row.sit.color}` }}>
+              <div style={{ color: drawer.row.sit.color, fontWeight: 700 }}>{drawer.row.sit.title}</div>
+              <div className="small">{drawer.row.sit.sub}</div>
+              <div className="small" style={{ marginTop: 4 }}><Badge color={STAGE_COLOR[drawer.row.state_name]}>{drawer.row.state_name}</Badge> {drawer.row.days_in_state} d en la etapa · Total {drawer.row.total > 0 ? clp(drawer.row.total) : '—'}</div>
+            </div>
+            {drawer.row.reply?.text && (
+              <div className="panel" style={{ background: '#fef2f2' }}>
+                <div className="small muted">Lo que dijo el cliente · {fmtDT(drawer.row.reply.at)}</div>
+                <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>“{drawer.row.reply.text}”</div>
+                <div className="small muted" style={{ marginTop: 6 }}>Respóndele desde tu correo. Cuando lo hayas atendido, pulsa «Retomar seguimiento».</div>
+              </div>
+            )}
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', margin: '10px 0' }}>
+              {drawer.row.follow_mode === 'pausado' && <button className="btn primary small" onClick={() => setMode('manual', [drawer.row.lead_id])}>Retomar seguimiento</button>}
+              {drawer.row.follow_mode !== 'pausado' && !drawer.row.problems.includes('sin correo válido') && <button className="btn primary small" onClick={() => openConfirm([drawer.row.lead_id])}>{drawer.row.state_name === 'Seguimiento 2' ? 'Archivar' : `Enviar ${drawer.row.next_label}`}</button>}
+              <button className="btn small" onClick={() => openSched([drawer.row.lead_id])}>Programar…</button>
+              {drawer.row.follow_sched_at && <button className="btn small" onClick={() => unsched([drawer.row.lead_id])}>Cancelar programación</button>}
+              {drawer.row.follow_mode !== 'pausado' && <button className="btn small" onClick={() => setMode('pausado', [drawer.row.lead_id])}>Pausar</button>}
+              <Link className="btn small" to="/pipeline">Abrir el pipeline</Link>
+            </div>
+            {!drawer.detail && <p className="muted">Cargando…</p>}
+            {drawer.detail && (
+              <>
+                <h4>Cotizaciones ({drawer.detail.quotes.length})</h4>
+                <ul className="stack" style={{ paddingLeft: 18, margin: 0 }}>
+                  {drawer.detail.quotes.map((q) => <li key={`${q.lead_id}-${q.number}`}>N° {q.number}{q.date ? ` · ${fmtDate(q.date)}` : ''}{Number(q.total) > 0 ? ` · ${clp(q.total)}` : ''}{q.creator ? <span className="muted"> · {q.creator}</span> : null}</li>)}
+                </ul>
+                <h4>Línea de tiempo</h4>
+                <ol className="fu-timeline">
+                  {drawer.detail.events.map((ev, i) => (
+                    <li key={i} className={ev.kind}>
+                      <div className="small muted">{ev.at ? (String(ev.at).length > 10 ? fmtDT(ev.at) : fmtDate(ev.at)) : ''}{ev.by ? ` · ${ev.by}` : ''}</div>
+                      <div><strong>{ev.label}</strong></div>
+                      {ev.text && <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{ev.kind === 'respuesta' ? `“${ev.text}”` : ev.text}</div>}
+                    </li>
+                  ))}
+                  {!drawer.detail.events.length && <li className="muted">Sin actividad registrada.</li>}
+                </ol>
+                {drawer.detail.comments && <><h4>Notas del pipeline</h4><div className="small" style={{ whiteSpace: 'pre-wrap' }}>{drawer.detail.comments}</div></>}
+              </>
+            )}
+          </aside>
+        </>
       )}
 
       {confirm && (

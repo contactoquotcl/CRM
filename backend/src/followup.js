@@ -119,6 +119,14 @@ export async function queue({ channel = 'all' } = {}) {
     if (r.follow_mode === 'pausado') problems.push('pausada');
     return { ...r, lead_comments_by_id: undefined, has_pdf: !!r.quote_id, step: step.key, next_label: step.label, to_state: step.to, days_in_state: days, due_in_days: Math.max(0, need - days), due: days >= need, problems };
   });
+  // Última respuesta del cliente (texto guardado al leer el hilo de Gmail) de cada conjunto
+  const allIds = [...new Set(out.flatMap((r) => r.lead_ids))];
+  const replies = allIds.length ? (await query("SELECT DISTINCT ON (lead_id) lead_id, error AS text, created_at FROM followup_emails WHERE step='reply' AND lead_id = ANY($1::int[]) ORDER BY lead_id, id DESC", [allIds])).rows : [];
+  for (const r of out) {
+    const rp = replies.filter((x) => r.lead_ids.includes(x.lead_id)).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))[0];
+    r.reply = rp ? { text: rp.text || '', at: rp.created_at } : null;
+    r.needs_reply = !!rp && r.follow_mode === 'pausado'; // respondió y nadie lo ha retomado
+  }
   const sentToday = (await query("SELECT COUNT(DISTINCT CASE WHEN batch <> '' THEN batch ELSE id::text END)::int n FROM followup_emails WHERE status='enviado' AND step <> 'quote' AND created_at::date = CURRENT_DATE")).rows[0].n;
   const hidden = (await query(`SELECT COUNT(*)::int n FROM leads l JOIN pipeline_states s ON s.id=l.state_id WHERE lower(s.name)=ANY($1::text[]) AND l.quote_number IS NULL AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.lead_id=l.id)`, [names])).rows[0].n;
   return { rows: out, hidden_without_quote: hidden, sent_today: sentToday, daily_limit: Number(st.followup_daily_limit) || 0, configured: mailEnabled(), provider: mailLabel(), send_on_archive: st.followup_send_on_archive === '1' };
@@ -411,4 +419,25 @@ export async function sendQuoteEmail(quoteId, { trigger = 'bot' } = {}) {
     console.error('[cotización] envío por correo falló:', e.message);
     return { ok: false, message: e.message };
   }
+}
+
+/** Detalle de un cliente en seguimiento: línea de tiempo (cotizaciones, correos enviados, respuestas) y notas. */
+export async function detail(leadId) {
+  const id = Number(leadId);
+  const g = (await groups()).find((x) => x.lead_ids.includes(id));
+  if (!g) return null;
+  const mails = (await query(
+    `SELECT f.id, f.step, f.status, f.subject, f.error, f.trigger, f.created_at, f.batch, f.to_email, COALESCE(u.name,'') AS by_name
+       FROM followup_emails f LEFT JOIN users u ON u.id=f.sent_by WHERE f.lead_id = ANY($1::int[]) ORDER BY f.id`, [g.lead_ids])).rows;
+  const seen = new Set();
+  const events = [];
+  for (const q of g.quotes) events.push({ at: q.date, kind: 'cotizacion', label: `Cotización N° ${q.number} creada`, text: Number(q.total) > 0 ? clp(q.total) : '', by: q.creator || '' });
+  for (const m of mails) {
+    if (m.batch) { const k = `${m.batch}|${m.step}`; if (seen.has(k)) continue; seen.add(k); }
+    const kind = m.step === 'reply' ? 'respuesta' : 'correo';
+    const label = m.step === 'reply' ? 'El cliente respondió' : `${({ quote: 'Cotización enviada', s1: 'Seguimiento 1', s2: 'Seguimiento 2', close: 'Cierre / archivado' })[m.step] || m.step}${m.status === 'enviado' ? '' : ` (${m.status})`}`;
+    events.push({ at: m.created_at, kind, label, text: m.step === 'reply' ? m.error : (m.status === 'error' ? m.error : m.subject), by: m.trigger === 'auto' ? 'Automático' : m.trigger === 'programado' ? 'Programado' : m.trigger === 'bot' ? 'Bot' : m.by_name });
+  }
+  events.sort((a, b) => String(b.at instanceof Date ? b.at.toISOString() : b.at).localeCompare(String(a.at instanceof Date ? a.at.toISOString() : a.at)));
+  return { lead_id: g.lead_id, lead_ids: g.lead_ids, number: g.number, razon_social: g.razon_social, contact: g.contact, email: g.email, state_name: g.state_name, follow_mode: g.follow_mode, quotes: g.quotes, events, comments: Object.values(g.lead_comments_by_id).filter(Boolean).join('\n') };
 }

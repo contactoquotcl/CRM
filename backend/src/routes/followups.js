@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../auth.js';
 import { HttpError } from '../util.js';
 import { query } from '../db.js';
-import { queue, advance, preview, history, runAuto, checkReplies, schedule, unschedule, expandLeadIds } from '../followup.js';
+import { queue, detail, advance, preview, history, runAuto, checkReplies, schedule, unschedule, expandLeadIds } from '../followup.js';
 
 export const followupsRouter = Router();
 followupsRouter.use(authenticate);
@@ -11,6 +11,11 @@ const ids = (b) => [...new Set((Array.isArray(b?.lead_ids) ? b.lead_ids : []).ma
 
 followupsRouter.get('/', async (req, res) => res.json(await queue({ channel: req.query.channel === 'ia' ? 'ia' : 'all' })));
 followupsRouter.get('/log', async (req, res) => res.json(await history({ leadId: req.query.lead_id || null })));
+followupsRouter.get('/detail/:leadId', async (req, res) => {
+  const d = await detail(req.params.leadId);
+  if (!d) throw new HttpError(404, 'Cliente no encontrado en seguimiento');
+  res.json(d);
+});
 followupsRouter.get('/preview/:leadId', async (req, res) => {
   const p = await preview(req.params.leadId);
   if (!p) throw new HttpError(404, 'Lead no encontrado');

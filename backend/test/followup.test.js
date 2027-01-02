@@ -371,6 +371,18 @@ test('respuesta del cliente leída: si pide baja se archiva todo el conjunto; si
   assert.match(ca, /archivada automáticamente/);
   assert.match(ca, /ya no necesitamos/);
   assert.ok(!/escribió/.test(ca), 'no incluye el texto citado');
+  // Bandeja: la respuesta aparece en la cola (necesita una persona) y en el detalle con su línea de tiempo
+  const qrow = (await api('GET', '/api/followups')).data.rows.find((x) => x.lead_id === b.q.lead_id);
+  assert.equal(qrow.needs_reply, true);
+  assert.match(qrow.reply.text, /otra marca más barata/);
+  const det = (await api('GET', `/api/followups/detail/${b.q.lead_id}`)).data;
+  assert.equal(det.events[0].kind, 'respuesta');
+  assert.match(det.events[0].text, /otra marca/);
+  assert.ok(det.events.some((e) => e.kind === 'correo') && det.events.some((e) => e.kind === 'cotizacion'));
+  assert.equal((await api('GET', '/api/followups/detail/999999')).status, 404);
+  // Al retomar (volver a manual) ya no requiere respuesta
+  await api('POST', '/api/followups/mode', { body: { lead_ids: [b.q.lead_id], mode: 'manual' } });
+  assert.equal((await api('GET', '/api/followups')).data.rows.find((x) => x.lead_id === b.q.lead_id).needs_reply, false);
   // con la opción apagada solo pausa
   await api('PUT', '/api/settings', { body: { followup_auto_archive: '0' } });
   const c = await mk('off@cliente.cl', validRut(81000333));
