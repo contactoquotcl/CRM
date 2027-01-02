@@ -221,7 +221,7 @@ export default function Followups() {
           </div>
           <div className="row" style={{ marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
             <input className="search" placeholder="Buscar por N°, cliente, contacto o creador…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 340 }} />
-            <select value={exec} onChange={(e) => { setExec(e.target.value); setSel(new Set()); }} aria-label="Ejecutivo" title="Filtrar por el ejecutivo que creó la cotización">
+            <select value={exec} onChange={(e) => { setExec(e.target.value); setSel(new Set()); }} aria-label="Ejecutivo" style={{ width: "auto", minWidth: 200 }} title="Filtrar por el ejecutivo que creó la cotización">
               <option value="todos">Todos los ejecutivos</option>
               {execs.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
@@ -311,7 +311,7 @@ export default function Followups() {
             </div>
             <div className="panel" style={{ borderLeft: `4px solid ${drawer.row.sit.color}` }}>
               <div style={{ color: drawer.row.sit.color, fontWeight: 700 }}>{drawer.row.sit.title}</div>
-              <div className="small">{drawer.row.sit.sub}</div>
+              {!drawer.row.reply && <div className="small">{drawer.row.sit.sub}</div>}
               <div className="small" style={{ marginTop: 4 }}><Badge color={STAGE_COLOR[drawer.row.state_name]}>{drawer.row.state_name}</Badge> {drawer.row.days_in_state} d en la etapa · Total {drawer.row.total > 0 ? clp(drawer.row.total) : '—'}</div>
             </div>
             {drawer.row.reply && (
