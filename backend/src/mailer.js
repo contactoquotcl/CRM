@@ -64,7 +64,10 @@ export async function gmailThreadReplies(threadId) {
   return (j.messages || []).filter((m) => {
     const from = ((m.payload?.headers || []).find((h) => h.name.toLowerCase() === 'from') || {}).value || '';
     return !from.toLowerCase().includes(c.fromEmail.toLowerCase()) && !(m.labelIds || []).includes('SENT');
-  }).map((m) => ({ id: m.id || '', text: stripQuoted(bodyText(m.payload)).slice(0, 4000) }));
+  }).map((m) => {
+    const h = (n) => ((m.payload?.headers || []).find((x) => x.name.toLowerCase() === n) || {}).value || '';
+    return { id: m.id || '', from: h('from'), subject: h('subject'), date: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : h('date'), text: stripQuoted(bodyText(m.payload)).slice(0, 4000) };
+  });
 }
 /** ¿Respondió el cliente en el hilo? (algún mensaje que no sea de nuestra casilla) */
 export async function gmailThreadHasReply(threadId) {

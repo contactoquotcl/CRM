@@ -370,3 +370,4 @@ tr.fu-alert td { background: #fef2f2; }
 .fu-timeline li.correo::before { background: #16a34a; }
 .fu-timeline li.cotizacion::before { background: #2563eb; }
 tbody tr:nth-last-child(-n+2) .rowmenu-body { bottom: 100%; }
+.fu-mail { background: #fff; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 10px; margin-top: 8px; max-height: 320px; overflow-y: auto; }

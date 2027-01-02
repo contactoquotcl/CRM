@@ -380,6 +380,10 @@ test('respuesta del cliente leída: si pide baja se archiva todo el conjunto; si
   assert.match(det.events[0].text, /otra marca/);
   assert.ok(det.events.some((e) => e.kind === 'correo') && det.events.some((e) => e.kind === 'cotizacion'));
   assert.equal((await api('GET', '/api/followups/detail/999999')).status, 404);
+  const rep = (await api('GET', `/api/followups/reply/${b.q.lead_id}`)).data;
+  assert.equal(rep.live, true);
+  assert.match(rep.messages.at(-1).text, /otra marca más barata/);
+  assert.equal((await api('GET', '/api/followups/reply/999999')).status, 404);
   // Al retomar (volver a manual) ya no requiere respuesta
   await api('POST', '/api/followups/mode', { body: { lead_ids: [b.q.lead_id], mode: 'manual' } });
   assert.equal((await api('GET', '/api/followups')).data.rows.find((x) => x.lead_id === b.q.lead_id).needs_reply, false);

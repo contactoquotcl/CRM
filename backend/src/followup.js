@@ -441,3 +441,20 @@ export async function detail(leadId) {
   events.sort((a, b) => String(b.at instanceof Date ? b.at.toISOString() : b.at).localeCompare(String(a.at instanceof Date ? a.at.toISOString() : a.at)));
   return { lead_id: g.lead_id, lead_ids: g.lead_ids, number: g.number, razon_social: g.razon_social, contact: g.contact, email: g.email, state_name: g.state_name, follow_mode: g.follow_mode, quotes: g.quotes, events, comments: Object.values(g.lead_comments_by_id).filter(Boolean).join('\n') };
 }
+
+/** Correo(s) completos con que respondió el cliente (leídos en vivo del hilo de Gmail); si no se puede, el extracto guardado. */
+export async function replyMessages(leadId) {
+  const id = Number(leadId);
+  const g = (await groups()).find((x) => x.lead_ids.includes(id));
+  if (!g) return null;
+  const saved = (await query("SELECT error AS text, created_at FROM followup_emails WHERE step='reply' AND lead_id = ANY($1::int[]) ORDER BY id DESC LIMIT 1", [g.lead_ids])).rows[0];
+  const fallback = saved ? [{ from: g.email || '', subject: '', date: saved.created_at, text: saved.text || '' }] : [];
+  if (mailConfig().provider !== 'gmail' || !mailEnabled()) return { messages: fallback, live: false };
+  const threads = (await query("SELECT DISTINCT thread_id FROM followup_emails WHERE lead_id = ANY($1::int[]) AND thread_id <> '' AND status IN ('enviado','respuesta')", [g.lead_ids])).rows.map((r) => r.thread_id);
+  const messages = [];
+  try {
+    for (const t of threads) messages.push(...(await gmailThreadReplies(t)));
+  } catch (e) { return { messages: fallback, live: false, error: `No pude leer Gmail (${e.message}): se muestra el extracto guardado.` }; }
+  messages.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return { messages: messages.length ? messages : fallback, live: messages.length > 0 };
+}

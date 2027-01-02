@@ -37,6 +37,7 @@ export default function Followups() {
   const [channel, setChannel] = useState('all');
   const [view, setView] = useState('lista'); // lista | historial
   const [bucket, setBucket] = useState('todos');
+  const [exec, setExec] = useState('todos'); // ejecutivo que creó la cotización
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState(new Set());
   const [log, setLog] = useState([]);
@@ -46,7 +47,7 @@ export default function Followups() {
   const [confirm, setConfirm] = useState(null); // { groups, ids }
   const [results, setResults] = useState(null);
   const [sched, setSched] = useState(null); // { ids, at }
-  const [drawer, setDrawer] = useState(null); // { row, detail }
+  const [drawer, setDrawer] = useState(null); // { row, detail, reply }
 
   const load = useCallback(async () => {
     try {
@@ -70,7 +71,10 @@ export default function Followups() {
     return () => window.removeEventListener('keydown', onKey);
   }, [drawer]);
 
-  const all = useMemo(() => (data?.rows || []).map((r) => ({ ...r, sit: situation(r) })), [data]);
+  const everyone = useMemo(() => (data?.rows || []).map((r) => ({ ...r, sit: situation(r) })), [data]);
+  const execs = useMemo(() => [...new Set(everyone.flatMap((r) => r.created_by_names || []))].sort((a, b) => a.localeCompare(b)), [everyone]);
+  // Las fichas y los totales respetan el filtro de ejecutivo
+  const all = useMemo(() => everyone.filter((r) => exec === 'todos' || (r.created_by_names || []).includes(exec)), [everyone, exec]);
   const counts = useMemo(() => Object.fromEntries(BUCKETS.map(([k]) => [k, all.filter((r) => r.sit.bucket === k).length])), [all]);
   // Primero lo que requiere una persona (respondieron), luego lo que toca hoy; dentro de cada grupo, más días en la etapa arriba
   const rows = useMemo(() => {
@@ -135,8 +139,12 @@ export default function Followups() {
     try { const r = await api.post('/api/followups/run-auto'); setMsg(`Seguimientos automáticos enviados ahora: ${r.sent}.`); await load(); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   const openDrawer = async (r) => {
-    setDrawer({ row: r, detail: null });
-    try { setDrawer({ row: r, detail: await api.get(`/api/followups/detail/${r.lead_id}`) }); } catch (e) { fail(e); }
+    setDrawer({ row: r, detail: null, reply: null });
+    const [d, rp] = await Promise.all([
+      api.get(`/api/followups/detail/${r.lead_id}`).catch((e) => { fail(e); return null; }),
+      r.reply ? api.get(`/api/followups/reply/${r.lead_id}`).catch(() => null) : Promise.resolve(null),
+    ]);
+    setDrawer((cur) => (cur && cur.row.lead_id === r.lead_id ? { row: r, detail: d, reply: rp } : cur));
   };
 
   // Acción principal de la fila según su situación
@@ -213,6 +221,10 @@ export default function Followups() {
           </div>
           <div className="row" style={{ marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
             <input className="search" placeholder="Buscar por N°, cliente, contacto o creador…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 340 }} />
+            <select value={exec} onChange={(e) => { setExec(e.target.value); setSel(new Set()); }} aria-label="Ejecutivo" title="Filtrar por el ejecutivo que creó la cotización">
+              <option value="todos">Todos los ejecutivos</option>
+              {execs.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
             {!ids.length && counts.hoy > 0 && <button className="btn small" onClick={() => setSel(new Set(all.filter((r) => r.sit.bucket === 'hoy').map((r) => r.lead_id)))}>Seleccionar los {counts.hoy} que tocan hoy</button>}
           </div>
           {ids.length > 0 && (
@@ -302,10 +314,17 @@ export default function Followups() {
               <div className="small">{drawer.row.sit.sub}</div>
               <div className="small" style={{ marginTop: 4 }}><Badge color={STAGE_COLOR[drawer.row.state_name]}>{drawer.row.state_name}</Badge> {drawer.row.days_in_state} d en la etapa · Total {drawer.row.total > 0 ? clp(drawer.row.total) : '—'}</div>
             </div>
-            {drawer.row.reply?.text && (
+            {drawer.row.reply && (
               <div className="panel" style={{ background: '#fef2f2' }}>
-                <div className="small muted">Lo que dijo el cliente · {fmtDT(drawer.row.reply.at)}</div>
-                <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>“{drawer.row.reply.text}”</div>
+                <div className="small muted">Correo del cliente{drawer.reply?.live === false ? ' (extracto guardado)' : ''}</div>
+                {(drawer.reply?.messages?.length ? drawer.reply.messages : [{ text: drawer.row.reply.text, date: drawer.row.reply.at, from: '' }]).map((m, i) => (
+                  <div key={i} className="fu-mail">
+                    <div className="small muted">{[m.from, m.date ? fmtDT(m.date) : ''].filter(Boolean).join(' · ')}{m.subject ? ` · ${m.subject}` : ''}</div>
+                    <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{m.text || '(sin texto)'}</div>
+                  </div>
+                ))}
+                {!drawer.reply && <div className="small muted">Cargando el correo completo…</div>}
+                {drawer.reply?.error && <div className="small" style={{ color: '#b45309' }}>{drawer.reply.error}</div>}
                 <div className="small muted" style={{ marginTop: 6 }}>Respóndele desde tu correo. Cuando lo hayas atendido, pulsa «Retomar seguimiento».</div>
               </div>
             )}
